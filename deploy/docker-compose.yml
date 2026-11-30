@@ -1,0 +1,23 @@
+# Run from /srv/stacks/switchyard/repo/deploy on fe-pro:
+#   docker compose -f docker-compose.yml up -d --build
+# `name:` because other stacks also keep their compose file in a directory
+# called deploy/; without distinct project names each sees the others'
+# containers as orphans that --remove-orphans deletes (SERVER.md).
+name: switchyard
+
+services:
+  switchyard:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    container_name: switchyard
+    env_file: /srv/stacks/switchyard/switchyard.env
+    volumes:
+      - /srv/stacks/switchyard/data:/data
+    ports:
+      # Loopback only -- never 0.0.0.0. The app relies on Tailscale as its
+      # reachability boundary; widening this bind changes that security model
+      # (see CLAUDE.md's deploy/ entry and the tripwire).
+      - "127.0.0.1:45650:45650"
+    restart: unless-stopped
+    # Docker's default is 10s. Raise it if the app stops background work
+    # cleanly on SIGTERM and that can take longer.
+    stop_grace_period: 10s

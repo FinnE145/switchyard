@@ -1,0 +1,12 @@
+# Install to /etc/systemd/system/switchyard-backup.timer alongside the service:
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now switchyard-backup.timer
+[Unit]
+Description=Daily timer for switchyard database backup
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target

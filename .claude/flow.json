@@ -1,0 +1,6 @@
+{
+  "template": "00fc320",
+  "mode": "full",
+  "modules": ["python", "frontend", "dev-server", "protected-data", "fe-pro", "docker-fe-pro", "two-checkouts", "laptop"],
+  "updated": "2026-11-30"
+}

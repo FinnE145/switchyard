@@ -1,0 +1,28 @@
+# Install to /etc/systemd/system/switchyard-backup.service, paired with
+# switchyard-backup.timer (which triggers this; do not `enable` this unit
+# directly). Runs as switchyard, which owns the data on the host (SERVER.md,
+# "Accounts").
+[Unit]
+Description=switchyard database backup (VACUUM INTO, 30-day retention)
+
+[Service]
+Type=oneshot
+User=switchyard
+Group=switchyard
+ExecStart=/srv/stacks/switchyard/repo/deploy/backup.sh
+# Backups 640: readable only by the switchyard account and its group.
+UMask=0027
+# data/ must be writable, not read-only: a reader of a WAL-mode database writes its -shm.
+ProtectSystem=strict
+ReadWritePaths=/var/backups/switchyard /srv/stacks/switchyard/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
