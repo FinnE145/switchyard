@@ -20,7 +20,7 @@ These are Switchyard's equivalent of "never corrupt the data": it steers session
 - **The production server is single-process** (one uvicorn worker): it holds long-polls for waiting sessions and live-update connections for the UI in memory.
 
 ## Tech Stack
-- **Server:** Python 3.14.4 (fe-pro's system Python; the Docker image pins `python:3.14.4-slim`), FastAPI 0.165.0 on uvicorn 0.55.0, one worker. Environment: a `.venv` on the system interpreter plus `requirements.txt`. A distro upgrade that changes the system Python leaves every venv on it without its packages: rebuild them.
+- **Server:** Python 3.14.4 (fe-pro's system Python; the Docker image pins `python:3.14.4-slim`), FastAPI 0.165.0 on uvicorn 0.55.0, one worker. Environment: a `.venv` on the system interpreter plus `requirements-dev.txt` (the server's `requirements.txt` and the test tools; the image installs `requirements.txt` only). A distro upgrade that changes the system Python leaves every venv on it without its packages: rebuild them.
 - **Storage:** SQLite, through the standard library's `sqlite3`.
 - **Plugin** (installed at user level on the Mac, the G14 and fe-pro): Python scripts run by `uv` 0.13.10, each declaring its own dependencies inline (PEP 723), so a machine needs only `uv`. MCP SDK `mcp` 2.3.0, `httpx` 0.29.0. A hook that only POSTs to the server is one of Claude Code's HTTP hooks, needing no runtime. The flow skill merges into the plugin in step E.
 - **Web UI:** Svelte 5.59.2 with Vite 8.4.0 (`@sveltejs/vite-plugin-svelte` 7.3.2), plain CSS, no CSS framework. Built to static files the server serves. Node is needed only to build it (the laptop has Node 24.14.1; on fe-pro, `agent` installs one in its own home when a step first needs it).
@@ -64,7 +64,7 @@ Commands below are for the fe-pro checkout (Linux). The laptop checkout's are in
 - **Dev port:** 45651 (production is 45650 on the same box; Finn keeps services on 456x0, with 456x1 for a second port).
 - If the dev port is occupied, it's usually another chat's server — **stop and ask me to free it** rather than picking another port or skipping the verification.
 - **Stray processes:** a session stops what it started (a dev server, anything in the background). Stop things by PID, never `pkill -f`: run through the shell tool, its pattern matches the tool's own shell and kills it (exit 144, no output).
-- **Test:** `.venv/bin/python -m pytest` (`-m` pins the venv interpreter rather than relying on a shim). About 1 second (66 tests, 2026-12-01). `/flow implement` runs it before handing off and `/flow verify` gates the finish-up on it. If a full run can outlast a tool call's 2-minute default, give the call a longer timeout or run it in the background: a run killed mid-way skips its teardown.
+- **Test:** `.venv/bin/python -m pytest` (`-m` pins the venv interpreter rather than relying on a shim). About 1 second (71 tests, 2026-12-01). `/flow implement` runs it before handing off and `/flow verify` gates the finish-up on it. If a full run can outlast a tool call's 2-minute default, give the call a longer timeout or run it in the background: a run killed mid-way skips its teardown.
 - **Coverage:** `.venv/bin/python -m pytest --cov=<module>`, one `--cov` per module touched.
 - Lint / format: none
 - **Deploy:** `deploy/deploy.sh` — Finn runs it on fe-pro as himself (`/srv/stacks/switchyard/repo/deploy/deploy.sh`) after a branch is merged to `main` and pushed. One-time server setup is `deploy/bootstrap.md`.
