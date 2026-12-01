@@ -18,6 +18,7 @@ What each spec in `docs/specs/` actually covers, and the code it's authoritative
 
 | spec | scope | primary code | step |
 |---|---|---|---|
+| `server-skeleton-B.md` | the SQLite schema for the whole model and its migrations, the read-only API, the fail-closed auth gate, the dev sign-in, the first deploy | `server/app.py`, `server/db.py`, `server/auth.py`, `tools/seed_dev.py`, `deploy/` | B |
 
 ---
 
@@ -45,12 +46,13 @@ Step A took 55 minutes of wall time, 2026-12-01 03:21–04:16 UTC, about 15 of t
 ## Order
 
 ```
-A → B → C → D → E → F → G → H → I → J → K → L → M → N
+A → B → O → C → D → E → F → G → H → I → J → K → L → M → N
 ```
 
 **A has landed** (the Claude Code spike). <!-- Verify keeps this line current: "A, B and C have landed — …" -->
 
 The list order is the build order. The reasons behind the less obvious placements:
+- **O (login) comes right after B:** production refuses everything but `/health` until it lands, and C's plugin needs O's machine tokens.
 - **G (chat bridge) comes early on purpose:** Finn can start using the MCP and accumulate real items before the UI steps.
 - **H (timeline) comes before K (main list)** because past roadmaps can fill the timeline immediately, while the main list needs real tasks to test with.
 - **J (answer delivery) comes right before K**, when there's finally something to deliver.
@@ -83,6 +85,26 @@ The data model (projects, sessions, tasks, actions, answers, tags), the API, SQL
 
 Already decided at setup (2026-11-30): Python 3.14.4, FastAPI 0.165.0 on uvicorn 0.55.0, one worker (single-process). Production port 45650 on `127.0.0.1`, health endpoint `/health` → 200 with no work done; dev port 45651. Account `switchyard` (2010), created by `deploy/bootstrap.md`. Nightly SQLite backup to `/var/backups/switchyard/` on fe-pro, no pull to the laptop. `deploy/` was written at setup with a provisional entry point (`server.app:app`) and database path (`/data/switchyard.db`); this step confirms or changes them. This step records the **Run** command in CLAUDE.md and registers it in `.claude/launch.json` (Finn said yes at setup).
 
+## O — Login and machine tokens
+
+**Not specced.** Own `/flow plan` session. Split out of B (Finn, 2026-12-01): B's gate fails closed, so production serves nothing but `/health` until this lands.
+
+Finn's sign-in to the board, machine tokens for the plugin, and the test write endpoint for checking auth (Finn asked for it in B; it moved here with the principals that can write). Finn wants a full login on purpose, to try out 2FA codes, sending email and passwords before using them elsewhere.
+
+Already decided (Finn, 2026-12-01):
+- **Sign-in:** email + password with a second factor (an emailed code, or a TOTP code); the emailed code can be turned off once TOTP is set up. **Passkey** as a second, preferred way in. Passkeys need HTTPS, so they work on `switchyard.fmje.dev`, not on the plain-HTTP dev server.
+- **Email** is sent from `fmje.dev`, the domain Finn keeps for his projects' mail.
+- **A website sign-in lasts a week**, extended each time it's used.
+- **Machine tokens** are made and revoked from a page, and that page sits behind a fresh second-factor check even when already signed in. Stored hashed, shown once.
+- **Per-token permissions:** three areas (everything; chosen projects; only what this token created), each none, read or write; a token gets the union. **No token can ever answer a task**, whatever its settings: only Finn's own sign-in can (CLAUDE.md, Hard rules).
+- B's dev sign-in stays the dev server's; O adds the real principals (`finn`, `machine`) to B's one resolving function (`docs/specs/server-skeleton-B.md`).
+
+To ask in O's plan:
+- **How the mail is sent.** `fmje.dev` is hosted on Finn's iCloud for now. iCloud's SMTP needs an app-specific password, which opens his whole mailbox (personal and work), and it would sit in the env file of a service that goes public in step G. A send-only provider whose key can only send from `fmje.dev`, or moving `fmje.dev` to a mailbox of its own, limits that. (Raised 2026-12-01, not decided.)
+- **Recovery** once the emailed code is off and the authenticator is lost: recovery codes, or a reset command Finn runs on fe-pro (needs root on the box anyway).
+- **Whether machine tokens expire**, or live until revoked (with last-used shown).
+- Libraries and their versions (password hashing, TOTP, WebAuthn), and how the sign-in pages look before step H's UI exists.
+
 ## C — Plugin skeleton and session hooks
 
 **Not specced.** Own `/flow plan` session.
@@ -91,6 +113,8 @@ The plugin package; session registration (machine, folder, surface; mapping sess
 
 **From step A (2026-12-01):** a rewake and a finished background command both arrive as `UserPromptSubmit` with a `<task-notification>` prompt, so presence must ignore those. `SubagentStop` fires after most turns for Claude Code's own helpers (`agent_type: ""`). `MessageDisplay` gives live text, line by line (`docs/design.md` §4 calls it unverified), and background-command completion is detectable from that `UserPromptSubmit` (§4 says unknown). An unknown event name in hooks config shows a warning at interactive start, so use only events the oldest Claude Code in use knows.
 
+**From step B (2026-12-01):** every request needs a principal; the plugin authenticates with an O machine token (on dev, the dev secret as a bearer). Project identity and session-to-project mapping are C's: B's `projects` row is only an id and a name, and `sessions.project_id` is nullable. HTTP hooks can send headers from environment variables (documented, not measured: check before relying on it).
+
 Already decided at setup (2026-11-30): Python scripts run by `uv` 0.13.10 with inline dependencies, `mcp` 2.3.0, `httpx` 0.29.0; a hook that only POSTs is an HTTP hook. Each machine (Mac, G14, fe-pro) needs `uv` installed once; none has it yet (checked 2026-11-30 on the G14 and fe-pro). The plugin's server URL is configured per machine (dev vs production).
 
 ## D — Task model
@@ -98,6 +122,8 @@ Already decided at setup (2026-11-30): Python scripts run by `uv` 0.13.10 with i
 **Not specced.** Own `/flow plan` session.
 
 MCP tools for tasks and actions, drafts, dependencies, summaries, continue-to, superseding; tag handling (standard + live extras, lifecycle); the offline queue; **Stop-hook enforcement** of the pause rule, with the escape hatch. Design: `docs/design.md` §3.1, §3.2, §5.
+
+**From step B (2026-12-01), Finn's deletion rule** (replaces `docs/design.md` §3.1's "superseded, not deleted" for these): draft and unstarted tasks may be edited in place or truly deleted; started or completed ones are only superseded or hidden. Deleting a task something depends on or continues to is a hard database error (B's schema), so the agent removes the dependency first. D defines "started" exactly; B's schema floor is that a task with an answer can't be deleted. Sessions and projects are only ever hidden (projects also shelved).
 
 **From step A (2026-12-01):** `stop_hook_active` exists and is true on the stop right after a block, so the enforcement can tell a second refusal from a first; Claude Code ends the turn anyway after eight consecutive blocks (documented).
 
@@ -136,6 +162,8 @@ This is the step that makes part of Switchyard reachable from the internet, so r
 ## J — Answer delivery
 
 **Not specced.** Own `/flow plan` session.
+
+**From step B (2026-12-01):** the answer path is authenticated through O, and only Finn's own sign-in may answer. Answer attachments (photos, screenshots) were left to this step: in the database or as files, given that the nightly backup copies only the database.
 
 `await_response`, the rewake waiter, passing answers in on resume, headless resume where the spike allows. Design: `docs/design.md` §4 (*How answers get back to a session — three paths*).
 
