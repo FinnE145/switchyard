@@ -108,7 +108,7 @@ If I'm clearly in one phase but didn't invoke it, infer and load that **one** ph
 - **Animations are checked in both webviews.** The desktop shell runs WebKit on macOS and WebView2 on Windows, and the phone uses its own browser; an animation that works in one is not assumed to work in the others.
 
 ## Claude Code Constraints
-- Before proposing anything that relies on Claude Code's behaviour (hooks and their timeouts, MCP, resuming sessions, what the desktop app and Remote Control expose), check `docs/claude-code_constraints.md` for hard limits. Don't design features Claude Code can't support — flag the limit and ask. Facts marked "documented, not yet measured" are what step A's spike exists to confirm; treat them as likely, not settled.
+- Before proposing anything that relies on Claude Code's behaviour (hooks and their timeouts, MCP, resuming sessions, what the desktop app and Remote Control expose), check `docs/claude-code_constraints.md` for hard limits. Don't design features Claude Code can't support — flag the limit and ask. Facts under "Documented, not yet measured" are likely, not settled; step A's measured facts are dated and say which versions they hold for.
 
 ## fe-pro
 - **`~/SERVER.md` on `fe-pro` is authoritative for the machine.** Read it before adding, moving, starting or stopping anything on the box, or before designing anything that touches this repo's stack, Caddy, a public tunnel (step G) or `run-reviewed` and `/srv/fe-pro/review/` (step N). Read `/srv/fe-pro/services/switchyard.md` before touching this repo's deployment (it doesn't exist until the first deploy writes it, with a row in SERVER.md's index). `.claude/settings.json` allows reading these without a prompt.

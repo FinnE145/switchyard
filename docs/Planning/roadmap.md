@@ -25,7 +25,20 @@ What each spec in `docs/specs/` actually covers, and the code it's authoritative
 
 Measurements a later session should trust rather than re-derive — each under a dated subsection. Don't trust a number that contradicts one of these without re-measuring it deliberately.
 
-Step A's spike lands its answers here. Until then, what is known about Claude Code is documented, not measured: `docs/claude-code_constraints.md`.
+### 2026-12-01 — Claude Code, step A's spike
+
+Measured on fe-pro (CLI 2.1.318; the app's SSH engine 2.1.330) and the G14's desktop app. The detail, and what is still only documented, is in `docs/claude-code_constraints.md` (*Measured*).
+1. **asyncRewake:** wakes an idle session in the CLI and in an app session. Its timeout is enforced (a killed hook wakes nothing); settings take any positive value, no maximum. Longest measured: 30 minutes. A rewake arrives as a `UserPromptSubmit` whose prompt is a `<task-notification>`.
+2. **Headless resume** (`claude -p --resume <id>`) of an open session works but forks it: the headless turn lands in the same transcript as a second branch, the open session never sees it, and the app shows it only after an app restart.
+3. **Opening the app from outside:** `claude://code/new?ssh_host=…&ssh_folder=…&q=…` opens the new-session page with host, folder and prompt filled in (not sent). Nothing opens an existing session or starts a local one.
+4. **PermissionRequest:** runs alongside the local dialog; whichever answers first wins. The dialog stays visible.
+5. **Mod pane fetch:** works. `$.http.fetch` runs where the engine runs (fe-pro for an SSH session, the laptop for a local one), and both reached fe-pro's tailnet address.
+6. **Remote Control** works with a CLI-started session (`claude --remote-control <name>`).
+7. **Stop** input carries `stop_hook_active` (true on the stop after a block), plus `background_tasks`.
+8. **MessageDisplay** streams the reply's text live, one line per call. Text only.
+9. **Background command completion** arrives as a `UserPromptSubmit` carrying a `<task-notification>`; no event of its own.
+
+Step A took 55 minutes of wall time, 2026-12-01 03:21–04:16 UTC, about 15 of them Finn's (the desktop-app, G14 and phone round).
 
 ---
 
@@ -35,7 +48,7 @@ Step A's spike lands its answers here. Until then, what is known about Claude Co
 A → B → C → D → E → F → G → H → I → J → K → L → M → N
 ```
 
-**Nothing has landed yet.** <!-- Verify keeps this line current: "A, B and C have landed — …" -->
+**A has landed** (the Claude Code spike). <!-- Verify keeps this line current: "A, B and C have landed — …" -->
 
 The list order is the build order. The reasons behind the less obvious placements:
 - **G (chat bridge) comes early on purpose:** Finn can start using the MCP and accumulate real items before the UI steps.
@@ -47,9 +60,9 @@ Whether this diagram is generated from v2 roadmap metadata or dropped (the timel
 
 ---
 
-## A — Spike: verify Claude Code's unknowns
+## A — Spike: verify Claude Code's unknowns ✅ DONE
 
-**Not specced — too small for a spec.** Plan says so up front and does it in one session (plan's existing small-step path).
+**Not specced — too small for a spec.** Done in one session (2026-12-01). The answers are under *Verified facts* (2026-12-01) and in `docs/claude-code_constraints.md` (*Measured*), which are authoritative for it. Estimate 1.5–2 h wall, about 30 min of Finn's; actual 55 min wall, about 15 min of Finn's.
 
 A short, time-boxed experiment whose output is answers, not shippable code. Findings go to *Verified facts* above with dates, and correct `docs/claude-code_constraints.md`. Questions:
 1. The maximum `timeout` for an `asyncRewake` hook; whether rewake works in desktop-app sessions as well as the CLI.
@@ -76,6 +89,8 @@ Already decided at setup (2026-11-30): Python 3.14.4, FastAPI 0.165.0 on uvicorn
 
 The plugin package; session registration (machine, folder, surface; mapping sessions to projects); status from Stop/Notification/SessionEnd; presence from UserPromptSubmit; **async per-tool activity events** (the bubbles' data). Design: `docs/design.md` §4 (clients, where the bubble data comes from).
 
+**From step A (2026-12-01):** a rewake and a finished background command both arrive as `UserPromptSubmit` with a `<task-notification>` prompt, so presence must ignore those. `SubagentStop` fires after most turns for Claude Code's own helpers (`agent_type: ""`). `MessageDisplay` gives live text, line by line (`docs/design.md` §4 calls it unverified), and background-command completion is detectable from that `UserPromptSubmit` (§4 says unknown). An unknown event name in hooks config shows a warning at interactive start, so use only events the oldest Claude Code in use knows.
+
 Already decided at setup (2026-11-30): Python scripts run by `uv` 0.13.10 with inline dependencies, `mcp` 2.3.0, `httpx` 0.29.0; a hook that only POSTs is an HTTP hook. Each machine (Mac, G14, fe-pro) needs `uv` installed once; none has it yet (checked 2026-11-30 on the G14 and fe-pro). The plugin's server URL is configured per machine (dev vs production).
 
 ## D — Task model
@@ -83,6 +98,8 @@ Already decided at setup (2026-11-30): Python scripts run by `uv` 0.13.10 with i
 **Not specced.** Own `/flow plan` session.
 
 MCP tools for tasks and actions, drafts, dependencies, summaries, continue-to, superseding; tag handling (standard + live extras, lifecycle); the offline queue; **Stop-hook enforcement** of the pause rule, with the escape hatch. Design: `docs/design.md` §3.1, §3.2, §5.
+
+**From step A (2026-12-01):** `stop_hook_active` exists and is true on the stop right after a block, so the enforcement can tell a second refusal from a first; Claude Code ends the turn anyway after eight consecutive blocks (documented).
 
 ## E — Flow joins the plugin
 
@@ -122,11 +139,15 @@ This is the step that makes part of Switchyard reachable from the internet, so r
 
 `await_response`, the rewake waiter, passing answers in on resume, headless resume where the spike allows. Design: `docs/design.md` §4 (*How answers get back to a session — three paths*).
 
+**From step A (2026-12-01), correcting §4:** the rewake waiter works in app sessions too, and its timeout has no maximum in settings (30 minutes measured), so re-arming is a choice, not a necessity. The waiter runs on `UserPromptSubmit`-shaped wakes and must not re-arm itself from its own wake. **Headless resume of a session whose process is alive forks it** (the open session never sees the headless turn; the app shows it only after a restart), so the server may resume headlessly only when the process is gone, and whether a resume then continues from the newest branch is not yet measured. The app-session process on fe-pro outlived quitting the app, so "desktop sessions only while the app is open" doesn't hold for SSH sessions. A `PermissionRequest` hook runs alongside the dialog without hiding it, whichever answers first wins (§4 guessed it would hide it).
+
 ## K — Main list and status bubbles
 
 **Not specced.** Own `/flow plan` session.
 
 Rows, the popup, the big action button, the action types, filter chips, ordering, the bubbles (their data exists since C/D). Design: `docs/design.md` §3.1 (action types), §3.4.
+
+**From step A (2026-12-01):** the bubbles can show live assistant text from `MessageDisplay` (one line per call) and know when a background command finishes (C's notes).
 
 ## L — Phone layout
 
@@ -134,11 +155,15 @@ Rows, the popup, the big action button, the action types, filter chips, ordering
 
 Answering on the phone; Remote Control links. Design: `docs/design.md` §3.4 (*Phone*).
 
+**From step A (2026-12-01):** Remote Control works for CLI-started sessions too (`claude --remote-control <name>` prints the `claude.ai/code/session_…` link).
+
 ## M — Desktop shell and terminals
 
 **Not specced.** Own `/flow plan` session. Implemented in the laptop checkout (`desktop/`).
 
 Tauri, the terminal page (`docs/design.md` §3.5), SSH targets, predefined directories, start-session handling. Decides how the macOS build is made (the Mac, or CI) and the Rust pty crate. Already decided: `@tauri-apps/cli` 2.13.0, `@xterm/xterm` 6.0.0.
+
+**From step A (2026-12-01):** start-session handling can open the app's new-session page for an SSH session with `claude://code/new?ssh_host=…&ssh_folder=…&q=…` (folder and prompt filled in, Finn presses send), better than `docs/design.md` §4's "copy the prompt and open the app". No link opens an existing session or starts a local one.
 
 ## N — Command actions and the run-reviewed rewrite
 

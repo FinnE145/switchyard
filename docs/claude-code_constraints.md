@@ -2,21 +2,61 @@
 
 Hard limits of Claude Code that features must be designed around. Measured or documented facts only, each dated.
 
-## Documented, not yet measured (read in Anthropic's docs, 2026-11-26 to 2026-11-30)
+## Measured (step A's spike, 2026-12-01)
 
-Gathered by the planning chat (`docs/Planning/origin-handoff.md` §11). Step A's spike confirms or corrects them; move each one to a measured section, with its date, once it has been checked.
+Measured on fe-pro as `agent`, in a scratch folder whose project settings logged every hook's input. Versions: the CLI `claude` 2.1.318; the engine the desktop app runs for an SSH session on fe-pro (`~/.claude/remote/ccd-cli/`) 2.1.330; the desktop app on the G14 (version not recorded). "App session" below means a desktop-app Code session over SSH to fe-pro. A local session on the G14 was used only for the mod test. Re-measure when the versions move far.
 
-- **Hooks** fire the same events in the terminal, IDE extensions, the desktop app and cloud sessions. Events include SessionStart/End, UserPromptSubmit, Stop, StopFailure, PreToolUse, PostToolUse, PostToolBatch, Notification, PermissionRequest, MessageDisplay. Every hook gets `session_id`, `transcript_path`, `cwd`, `permission_mode`. Notification types include `permission_prompt`, `idle_prompt`, `agent_needs_input`, `agent_completed`. Stop gets `last_assistant_message` and can block (`decision: "block"`, or exit 2). (code.claude.com/docs/en/hooks)
-- **HTTP hooks** POST the hook's JSON to a URL; default timeout 600 s; a non-2xx or connection failure is a non-blocking error unless `onFailure: "block"`. (same)
-- **`"async": true`** command hooks run in the background (timeout not enforced; output delivered next turn). **`"asyncRewake": true`** wakes Claude on exit 2 **even when the session is idle**; its timeout **is** enforced. (same)
-- **SessionStart** can return `additionalContext` (≤10,000 chars) and runs again on resume (`source: "resume"`). (same)
-- **PreToolUse can answer AskUserQuestion**: `permissionDecision: "allow"` plus `updatedInput` with `answers`. PermissionRequest hooks can return allow/deny. (same)
+### Waking a session: `asyncRewake`
+- **Rewake works while the session is idle, in the CLI and in an app session.** A hook that exits 2 starts a new turn with no input; its stderr reaches the model inside a `<task-notification>` with summary "Stop hook feedback". A 90 s rewake and a 30-minute one each woke both the CLI and the app session.
+- **The timeout is enforced, and settings set no maximum.** The settings schema takes any positive number of seconds; `timeout: 7200` was accepted. A hook with `timeout: 20` that slept 45 s was killed and woke nothing. The longest wait measured is 30 minutes.
+- **A rewake arrives as a `UserPromptSubmit`.** The hook's `prompt` is the `<task-notification>` text, not anything Finn typed, so every `UserPromptSubmit` hook (including the rewake hooks on it) runs again on each rewake. A rewake hook needs a guard against re-arming itself, and "presence from UserPromptSubmit" must ignore prompts that start with `<task-notification>`.
+
+### Resuming a session from outside
+- **`claude -p --resume <id>` works on a session that is still open, in the CLI or in the app, but it forks the history.** The headless turn is appended to the same transcript file under the same session id, as a second branch from the same parent message. The open session's process never sees it: asked to quote its previous reply afterwards, the open session (CLI and app alike) quoted its own last reply, not the headless one.
+- **The app shows the headless turn only after the app is restarted**, not live and not after switching sessions. Even then the session's process (unchanged across the restart) continues from its own branch.
+- **An app session's process on fe-pro outlived quitting and reopening the app** (same PID before and after). Whether a resume continues from the newest branch once that process is gone is not measured.
+- A headless resume fires `SessionStart` with `source: "resume"`, then `UserPromptSubmit`, `Stop` and `SessionEnd`, in a process of its own.
+
+### Opening the app from outside
+- **`claude://code/new?ssh_host=…&ssh_folder=…&q=…` opens the app's new-session page with the SSH host, folder and prompt filled in** (measured on the G14, Windows). The prompt is not sent until Finn presses send, and reaches the session wrapped in `<pasted_content>` tags. It needs the SSH host as written in the app's saved connection (`fe-pro-agent` here).
+- **No link opens an existing session**, and none starts a local (non-SSH) app session; the docs describe none. `claude-cli://open?cwd=…&q=…` opens the CLI in a new terminal window, not the app (documented, not measured).
+
+### Permission prompts
+- **A `PermissionRequest` hook runs alongside the local dialog, and whichever answers first wins**, in the CLI and in the app. The dialog shows while the hook waits. When the hook allows, the dialog closes by itself and the tool runs. When Finn answers the dialog first, the tool runs at once, the hook keeps running, and its later answer is ignored.
+- A `Notification` of type `permission_prompt` follows about 6 s after the dialog opens, in both.
+
+### Stop hooks
+- **`Stop` input carries `stop_hook_active`**: false on a normal stop, true on the stop right after a stop hook blocked. It also carries `last_assistant_message`, `background_tasks` (id, type, status, description, command) and `session_crons`. Blocking with `{"decision": "block", "reason": …}` makes the model continue with the reason, in the CLI, the app and a Remote Control session.
+- **`SubagentStop` fires after most turns with `agent_type: ""` and no `SubagentStart`**: Claude Code's own helper agents, not the session's subagents. Anything counting subagents must ignore them.
+
+### Live text: `MessageDisplay`
+- **`MessageDisplay` streams the assistant's text as it is written, one completed line per call**: `delta` (the new line(s)), `index`, `final`, `turn_id`, `message_id`. A 25-line reply came as 27 calls over 4 s. Text only: no tool calls, thinking or command output. Fires in the CLI and in app sessions.
+
+### Background commands
+- **A background command's completion reaches hooks as a `UserPromptSubmit`** whose `prompt` is a `<task-notification>` with `<task-id>`, `<status>completed</status>`, the output file and a summary with the exit code. There is no hook event of its own. While it runs, `Stop` input lists it in `background_tasks` with `status: "running"`; the stop after completion has it gone.
+
+### Notifications
+- `idle_prompt` fired 60 s after a CLI turn ended. None was seen from the app session in about 10 minutes of it sitting idle.
+
+### Mods
+- **A mod's `$.http.fetch` runs where the session's engine runs.** In an app session over SSH, the request came from fe-pro itself; in a local G14 session, from the G14's tailnet address. Both reached a server on fe-pro's tailnet address and drew the answer in a pane. The mod was installed where the engine runs: under `agent`'s `~/.claude` on fe-pro for the SSH session, with `claude plugin install` on the G14 for the local one.
+
+### Remote Control
+- **Remote Control works with a CLI-started session**: `claude --remote-control <name>` printed a `claude.ai/code/session_…` link, and a message sent from the phone ran in the CLI session, hooks included.
+
+### Settings
+- **An unknown hook event name in a settings file stops an interactive start with a warning dialog** (the CLI 2.1.318 doesn't know `PreSkillShellCommand`); the rest of the file still applies. A plugin must use only events the oldest Claude Code it runs on knows.
+
+## Documented, not yet measured (read in Anthropic's docs, 2026-11-26 to 2026-12-01)
+
+Gathered by the planning chat (`docs/Planning/origin-handoff.md` §11) and the spike. Move each to *Measured*, with its date, once checked.
+
+- **Hooks** fire the same events in the terminal, IDE extensions, the desktop app and cloud sessions. Every hook gets `session_id`, `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`. Default timeouts: 600 s for command, http and mcp_tool hooks (30 s on UserPromptSubmit, 10 s on MessageDisplay); `SessionEnd` gets 1.5 s unless raised. After eight consecutive Stop-hook continuations Claude Code ends the turn anyway (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` raises it). (code.claude.com/docs/en/hooks)
+- **HTTP hooks** POST the hook's JSON to a URL; a non-2xx or connection failure is a non-blocking error unless `onFailure: "block"`. (same)
+- **`"async": true`** command hooks run in the background, timeout not enforced, output delivered next turn. Under `claude -p`, async hooks still running at teardown are killed. (same)
+- **SessionStart** can return `additionalContext` (≤10,000 chars). (same)
+- **PreToolUse can answer AskUserQuestion**: `permissionDecision: "allow"` plus `updatedInput` with `answers`. (same)
 - **Agent view** (`claude agents`, research preview) lists background sessions; `claude agents --json --all` gives `state` (working/blocked/done/failed/stopped), `status`, `waitingFor`. No documented non-interactive way to send a reply. Background sessions survive closing the terminal and sleep; a reboot stops them; an unattached idle session's process stops after about an hour (pin to keep it). (code.claude.com/docs/en/agent-view)
 - **The desktop app's Code sidebar** only lists sessions created in the app; CLI sessions don't appear (GitHub issues #22723, #43786, #58670).
-- **Mods** work in the CLI and the desktop app's Code tab, and can draw panes and bands with tabs, buttons and text fields; they run with full user permissions, not sandboxed. (code.claude.com/docs/en/plugins/mods/overview)
+- **Mods** can draw panes and bands with tabs, buttons and text fields, and run with full user permissions, not sandboxed. (code.claude.com/docs/en/plugins/mods/overview)
 - **Channels**: an MCP server (stdio subprocess) pushes `notifications/claude/channel` events into a running session; events queue and are processed in order; it can relay permission prompts. Custom channels need `--dangerously-load-development-channels` plus a confirmation during the research preview; the flag is ignored with `-p`. (code.claude.com/docs/en/channels-reference)
-- **Remote Control** lets you continue local sessions from another device; they still run on your machine. (code.claude.com/docs/en/remote-control)
-
-## Measured
-
-Nothing yet.

@@ -4,7 +4,7 @@ The loose backlog the roadmap draws from. **Ideas, not commitments** — nothing
 
 From the planning chat (`origin-handoff.md` §10, 2026-11-30):
 
-- **A mod pane** in each session showing its tasks, with action buttons (mods work in the desktop app's Code tab; they're not sandboxed).
+- **A mod pane** in each session showing its tasks, with action buttons (mods work in the desktop app's Code tab; they're not sandboxed). Step A (2026-12-01) measured that a mod pane can fetch from fe-pro's tailnet address, in an SSH session and in a local G14 one: the fetch runs where the session's engine runs.
 - **Channels** as a fallback for waking sessions (path 2).
 - **Answering the question tool from the board** (PreToolUse + `updatedInput`).
 - **A GitHub Action check** on roadmap files.
