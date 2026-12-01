@@ -42,8 +42,20 @@ def test_an_unknown_path_is_401_not_404_until_authenticated(dev_client, auth_hea
     # source: docs/specs/server-skeleton-B.md "The auth gate" -- unknown paths 401 before 404
     assert dev_client.get("/nope").status_code == 401
     assert dev_client.get("/nope", headers=auth_header).status_code == 404
+    assert dev_client.get("/nope", headers=auth_header).json() == {"error": "not found"}
     # A trailing slash is a different path: refused, not redirected to a route.
     assert dev_client.get("/health/").status_code == 401
+
+
+def test_framework_errors_use_the_apps_error_shape(dev_client, auth_header):
+    # source: docs/specs/server-skeleton-B.md "Where the implementation departed" -- every error body is {"error": ...}
+    response = dev_client.post("/api/projects", headers=auth_header)
+    assert response.status_code == 405
+    assert response.json() == {"error": "method not allowed"}
+    assert response.headers["allow"] == "GET"
+    response = dev_client.get("/api/projects/abc", headers=auth_header)
+    assert response.status_code == 422
+    assert response.json() == {"error": "invalid request"}
 
 
 def test_a_new_route_is_gated_without_anyone_remembering():

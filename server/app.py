@@ -14,7 +14,9 @@ from dataclasses import dataclass
 from urllib.parse import parse_qs
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
+from starlette.exceptions import HTTPException
 
 from server import auth, db
 
@@ -59,6 +61,17 @@ def create_app(config=None):
 
     # No API docs page (Finn): the API is documented in the specs.
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    # Every error body is {"error": ...}, the shape the gate and the routes use,
+    # not FastAPI's {"detail": ...}: an unknown path, a wrong method, a bad id.
+    @app.exception_handler(HTTPException)
+    async def http_error(request, exc):
+        return JSONResponse({"error": str(exc.detail).lower()},
+                            status_code=exc.status_code, headers=exc.headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        return JSONResponse({"error": "invalid request"}, status_code=422)
 
     @app.middleware("http")
     async def gate(request: Request, call_next):
