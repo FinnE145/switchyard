@@ -56,7 +56,9 @@ def test_each_migration_is_its_own_transaction_with_its_version_bump(db_path, mo
         "CREATE TABLE good (id INTEGER);",
         "CREATE TABLE half (id INTEGER); INSERT INTO missing_table VALUES (1);",
     ])
-    with pytest.raises(sqlite3.OperationalError):
+    # Matched on the message: a migrate that broke on migration 1 instead (a COMMIT
+    # with no BEGIN) also raises OperationalError and leaves the same tables.
+    with pytest.raises(sqlite3.OperationalError, match="missing_table"):
         db.migrate(db_path)
     assert _version(db_path) == 1
     with closing(db.connect(db_path)) as conn:
@@ -98,6 +100,8 @@ def test_insert_refuses_a_table_it_does_not_know(db_path):
     ("sessions", {"kind": "email", "created_at": T}),
     ("tags", {"kind": "mood", "name": "x", "created_at": T}),
     ("actions", {"task_id": 1, "position": 1, "type": "shout", "created_at": T, "updated_at": T}),
+    ("tasks", {"session_id": 1, "position": 2, "draft": 2, "created_at": T, "updated_at": T}),
+    ("tags", {"kind": "place", "name": "x", "standard": 2, "created_at": T}),
 ])
 def test_enumerated_columns_reject_other_values(db_path, table, values):
     # source: docs/specs/server-skeleton-B.md "Data model" -- CHECK constraints on kind and type
@@ -118,6 +122,16 @@ def test_a_session_kind_and_external_id_are_unique(db_path):
         db.insert(conn, "sessions", kind="claude_code", external_id="u", created_at=T)
         with pytest.raises(sqlite3.IntegrityError):
             db.insert(conn, "sessions", kind="chat", external_id="u", created_at=T)
+
+
+def test_a_tag_kind_and_name_are_unique(db_path):
+    # source: docs/specs/server-skeleton-B.md "Data model" -- tags UNIQUE (kind, name)
+    db.migrate(db_path)
+    with closing(db.connect(db_path)) as conn:
+        db.insert(conn, "tags", kind="place", name="home", created_at=T)
+        db.insert(conn, "tags", kind="condition", name="home", created_at=T)
+        with pytest.raises(sqlite3.IntegrityError):
+            db.insert(conn, "tags", kind="place", name="home", created_at=T)
 
 
 @pytest.fixture

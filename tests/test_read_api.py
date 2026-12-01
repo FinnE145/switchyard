@@ -166,6 +166,24 @@ def test_a_session_without_a_project_is_served(dev_client, auth_header, world):
     assert body["project_id"] is None and body["tasks"] == [] and body["title"] == "Loose"
 
 
+def test_ties_are_broken_by_id(dev_client, auth_header, db_path):
+    # source: docs/specs/server-skeleton-B.md "Where the implementation departed" -- projects by name, then id; sessions and tasks the same way
+    t = "2026-01-01T00:00:00Z"
+    with closing(db.connect(db_path)) as conn:
+        p1 = db.insert(conn, "projects", name="same", created_at=t)
+        p2 = db.insert(conn, "projects", name="Same", created_at=t)
+        s1 = db.insert(conn, "sessions", project_id=p1, kind="chat", external_id="1", created_at=t)
+        s2 = db.insert(conn, "sessions", project_id=p1, kind="chat", external_id="2", created_at=t)
+        k1 = db.insert(conn, "tasks", session_id=s1, position=1, created_at=t, updated_at=t)
+        k2 = db.insert(conn, "tasks", session_id=s1, position=1, created_at=t, updated_at=t)
+    projects = get(dev_client, auth_header, "/api/projects").json()["projects"]
+    assert [p["id"] for p in projects] == [p1, p2]
+    sessions = get(dev_client, auth_header, f"/api/projects/{p1}").json()["sessions"]
+    assert [s["id"] for s in sessions] == [s2, s1]  # newest first: the later id is the newer
+    tasks = get(dev_client, auth_header, f"/api/sessions/{s1}").json()["tasks"]
+    assert [k["id"] for k in tasks] == [k1, k2]
+
+
 def test_a_hidden_task_is_gone_even_when_every_task_is_hidden(dev_client, auth_header, db_path, world):
     # source: docs/specs/server-skeleton-B.md "Read API" -- hidden tasks are left out
     with closing(db.connect(db_path)) as conn:
