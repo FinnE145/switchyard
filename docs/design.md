@@ -2,7 +2,7 @@
 
 The design reference: the problem Switchyard solves, the solutions agreed, the design of each part, the architecture, and what sessions do when Switchyard isn't available. Settled in the planning chat (claude.ai, 26–30 Nov 2026) and copied here from `docs/Planning/origin-handoff.md` §2–§6, renumbered; the handoff stays as history only.
 
-**A landed step's spec is authoritative over this doc** for what it built. A plan session reads the sections its step touches before designing; when a spec changes the design, Verify updates the section here (or replaces it with a pointer to the spec) so this doc never contradicts what shipped.
+**This doc only shrinks.** It holds the design of what hasn't been specced yet. A plan session reads the sections its step touches before designing. When a step's spec lands, Verify deletes the sections (or parts) that spec now covers and leaves a one-line pointer to the spec in their place: never edit a section to match a spec, since the spec is the only copy of anything that has landed. Sections 1 and 2 (the problem and the solutions) are the record of why Switchyard exists and stay.
 
 **Words used here.** *Task* is something a session needs from Finn; an *action* is one step inside a task. *Ask* was the chat's earlier word for task. *Session* is a Claude Code session (or a registered claude.ai chat). *Step* is a lettered roadmap step. *The board* is Switchyard's web UI. *In-chat mode* is defined in section 5.
 
