@@ -1,0 +1,3 @@
+# Implement, this repo's additions
+
+- **The model-check stop ends the turn with `mcp__ccd_turn__wrap_up`, not a typed "reply switched".** When the session isn't on Sonnet, call `wrap_up` with `blocked: true`, an `ask` that names the model found and says Implement wants Sonnet, and two reply buttons: **"Switched to Sonnet"** (first) and **"Stay on Opus"** (carry on with the current model; don't ask again this session). Finn's click is sent to the chat as his message. Not `AskUserQuestion`: it is for mid-turn multiple-choice questions and puts nothing in the chat. Put the context in the `ask` and `recap`, since text beside the tool never reaches him (CLAUDE.md *When Asking Questions*).
