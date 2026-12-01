@@ -27,5 +27,5 @@ EXPOSE 45650
 # One worker: the server holds long-polls and live-update connections in
 # memory (CLAUDE.md, Hard rules). 0.0.0.0 is inside the container's own
 # network namespace; the host publishes it to 127.0.0.1 only (compose file).
-# The entry point is provisional until roadmap step B creates the server.
+# Configuration comes from the env file (switchyard.env.example).
 CMD ["uvicorn", "server.app:app", "--host", "0.0.0.0", "--port", "45650", "--workers", "1"]

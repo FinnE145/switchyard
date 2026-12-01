@@ -17,6 +17,12 @@ services:
       # reachability boundary; widening this bind changes that security model
       # (see CLAUDE.md's deploy/ entry and the tripwire).
       - "127.0.0.1:45650:45650"
+    # The image runs as switchyard (2010, Dockerfile). Only /data is writable:
+    # the code and the image's own files can't be rewritten by the service.
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
     # Docker's default is 10s. Raise it if the app stops background work
     # cleanly on SIGTERM and that can take longer.

@@ -1,68 +1,33 @@
 # Bootstrap: hosting switchyard on `fe-pro`
 
-One-time setup, run by hand. Deliberately not a script: most of this is Finn's to do, and a repeatable script that silently re-did it would be dangerous. Redeploys after this go through `deploy/deploy.sh`.
+One-time setup. Redeploys after this go through `deploy/deploy.sh`. **`~/SERVER.md` on `fe-pro` is authoritative** over anything assumed here; what is true on the box is in `/srv/fe-pro/services/switchyard.md`.
 
-**`~/SERVER.md` on `fe-pro` is authoritative** over anything assumed here — check it first, and add this service to it when done. Every command below is run by Finn, as `finne`, in a shell already on fe-pro. Roadmap step B is the first deploy and finishes this file (its app checks, and anything the server turns out to need).
+Production has no way to sign in until roadmap step O: every route except `/health` answers 401.
 
-## 1. Point `switchyard.fmje.dev` at the tailnet IP
+## 1. Point `switchyard.fmje.dev` at the tailnet IP (Finn, in Cloudflare)
 
-In Cloudflare's DNS for `fmje.dev`, add an **A record** `switchyard` → `fe-pro`'s tailnet IP (`SERVER.md` has it), **DNS-only** (grey cloud, not proxied). The name is public but the address is CGNAT space that only routes inside the tailnet, so anyone off it resolves the name and then can't connect — proxying it through Cloudflare's edge would trip the tripwire on the spot. Confirm from a tailnet device that `dig +short switchyard.fmje.dev` returns exactly the tailnet IP.
+In Cloudflare's DNS for `fmje.dev`, add an **A record** `switchyard` → `fe-pro`'s tailnet IP (`SERVER.md` has it), **DNS-only** (grey cloud, not proxied). The name is public but the address is CGNAT space that only routes inside the tailnet, so anyone off it resolves the name and then can't connect. Proxying it through Cloudflare's edge would trip the tripwire on the spot. From a tailnet device, `dig +short switchyard.fmje.dev` returns exactly the tailnet IP.
 
-No redirect URI, webhook or callback is registered yet. Step G's public claude.ai endpoint adds its own (its tunnel and its auth), the way tasksmcp did (`/srv/fe-pro/services/tasksmcp.md`).
+No redirect URI, webhook or callback is registered. Step G's public claude.ai endpoint adds its own (its tunnel and its auth).
 
-## 2. Make the `switchyard` account (uid 2010)
+## 2. Run the bootstrap script (Finn, as `finne`, on fe-pro)
 
-Its own account rather than `svc` (SERVER.md, *Accounts*, reasons 1 and 3; Finn, 2026-11-30). Group first, so the gid matches:
-
-```bash
-sudo groupadd --system --gid 2010 switchyard && sudo useradd --system --uid 2010 --gid 2010 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin switchyard
-```
-
-Then add its row to SERVER.md's *Accounts* table (and bump "next" to 2011).
-
-## 3. Create `/srv/stacks/switchyard`
-
-The one privileged step for the stack — `/srv/stacks` is root-owned. The stack directory (code, compose, env file) is `finne`'s, so deploys need no `sudo`; `data/` belongs to `switchyard`, so the service can write nothing else.
+The agent writes it to `/srv/fe-pro/review/switchyard-bootstrap.sh`, pinned to the commit it tested, and Finn runs it:
 
 ```bash
-sudo mkdir -p /srv/stacks/switchyard && sudo chown 1000:1000 /srv/stacks/switchyard && sudo install -d -o switchyard -g switchyard -m 750 /srv/stacks/switchyard/data
+run-reviewed -s /srv/fe-pro/review/switchyard-bootstrap.sh
 ```
 
-## 4. Clone the repo
+It is idempotent: a second run changes nothing. In order, it:
 
-```bash
-git clone https://github.com/FinnE145/switchyard.git /srv/stacks/switchyard/repo
-```
+1. makes the account `switchyard` (2010), group first so the gid matches (SERVER.md *Accounts*: its own account because step G makes it reachable from the internet and whatever holds its answers can steer sessions). `finne` is not in its group;
+2. makes `/srv/stacks/switchyard/` (`finne`, 755), clones this repo's `main` into `repo/` as `finne`, makes `data/` (`switchyard`, 750) and writes `switchyard.env` (`finne`, 600) from `deploy/switchyard.env.example`, which holds no secret;
+3. makes `/var/backups/switchyard` (`switchyard`, 750) on the OS drive, installs `switchyard-backup.service` and `.timer` into `/etc/systemd/system/` and enables the timer (nightly `VACUUM INTO`, 30 days kept);
+4. appends the Caddy site block below to `/srv/stacks/caddy/Caddyfile` (in place: it is bind-mounted as a single file), validates it, and reloads Caddy; a block that doesn't validate is taken out again;
+5. adds `switchyard` to `stackctl`, so agent sessions can run `sudo stackctl switchyard ps|logs|restart`;
+6. builds and starts the stack as `finne`, then checks it: every process is uid 2010 and the root filesystem is read-only, 45650 is bound on `127.0.0.1` only, `/health` answers 200 and `/api/projects` 401 both directly and through Caddy, `:443` is bound on the tailnet address only, and one backup run writes a non-empty file. A failed check stops the stack.
 
-## 5. Write `switchyard.env`
-
-```bash
-cp /srv/stacks/switchyard/repo/deploy/switchyard.env.example /srv/stacks/switchyard/switchyard.env && chmod 600 /srv/stacks/switchyard/switchyard.env
-```
-
-Then edit it by hand — fresh secrets, never a dev checkout's.
-
-## 6. Set up the backup timer
-
-```bash
-sudo install -d -o switchyard -g switchyard -m 750 /var/backups/switchyard
-```
-
-```bash
-sudo cp /srv/stacks/switchyard/repo/deploy/switchyard-backup.service /srv/stacks/switchyard/repo/deploy/switchyard-backup.timer /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now switchyard-backup.timer
-```
-
-Confirm with `systemctl list-timers switchyard-backup.timer`.
-
-## 7. Build and start the container
-
-```bash
-cd /srv/stacks/switchyard/repo/deploy && docker compose up -d --build
-```
-
-## 8. Add the Caddy site block
-
-In `/srv/stacks/caddy/Caddyfile`, add — **the `bind` line is the security boundary**; never widen it:
+The Caddy block (**the `bind` line is the security boundary**; never widen it):
 
 ```caddyfile
 switchyard.fmje.dev {
@@ -76,10 +41,6 @@ switchyard.fmje.dev {
 }
 ```
 
-Then `cd /srv/stacks/caddy && docker compose restart caddy`. Confirm `ss -ltn` on the box shows `:443` bound to the tailnet IP — **not** `0.0.0.0` or `*`.
+## 3. Check from a tailnet device
 
-## 9. Verify
-
-From a tailnet device, browse to `https://switchyard.fmje.dev/health` and confirm it returns 200 with a Let's Encrypt certificate (a `curl: (60)` means the DNS-01 challenge hasn't completed — `docker logs caddy`). Step B adds what to look at in the app itself.
-
-Finally, add the service's row to the index in `~/SERVER.md` and write `/srv/fe-pro/services/switchyard.md` (what is true on the box and not in this repo), then commit them in `/srv/fe-pro`.
+Browse to `https://switchyard.fmje.dev/health`: 200, `{"ok":true}`, with a Let's Encrypt certificate (a `curl: (60)` means the DNS-01 challenge hasn't completed: `docker logs caddy`). `https://switchyard.fmje.dev/api/projects` answers 401.
