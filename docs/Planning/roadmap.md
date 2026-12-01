@@ -41,6 +41,11 @@ Measured on fe-pro (CLI 2.1.318; the app's SSH engine 2.1.330) and the G14's des
 
 Step A took 55 minutes of wall time, 2026-12-01 03:21–04:16 UTC, about 15 of them Finn's (the desktop-app, G14 and phone round).
 
+### 2026-12-01 — step B's first deploy
+
+1. **The whole first deploy is one `run-reviewed` script and takes about 20 seconds** (22:24:08–22:24:26 UTC): account, clone, units, Caddy block, `stackctl`, an image build from a cold `python:3.14.4-slim` pull (about 13 s), start, checks and a backup. The first Let's Encrypt certificate for a new `*.fmje.dev` name was ready inside that window.
+2. **The suite takes about half a second** (71 tests). A 94-mutant run of `tools/mutate.py` with `-j 4` took 10 seconds.
+
 ---
 
 ## Order
@@ -49,7 +54,7 @@ Step A took 55 minutes of wall time, 2026-12-01 03:21–04:16 UTC, about 15 of t
 A → B → O → C → D → E → F → G → H → I → J → K → L → M → N
 ```
 
-**A has landed** (the Claude Code spike). <!-- Verify keeps this line current: "A, B and C have landed — …" -->
+**A and B have landed** (the Claude Code spike; the server skeleton, deployed with every route but `/health` refused until O). <!-- Verify keeps this line current: "A, B and C have landed — …" -->
 
 The list order is the build order. The reasons behind the less obvious placements:
 - **O (login) comes right after B:** production refuses everything but `/health` until it lands, and C's plugin needs O's machine tokens.
@@ -77,13 +82,14 @@ A short, time-boxed experiment whose output is answers, not shippable code. Find
 8. What a `MessageDisplay` hook actually provides (live text for the bubbles?).
 9. Whether a background command's completion can be detected from hooks.
 
-## B — Server skeleton
+## B — Server skeleton ✅ DONE
 
-**Not specced.** Own `/flow plan` session.
+**Specced → `docs/specs/server-skeleton-B.md`.** That spec is authoritative; the summary below is the shape, not the detail.
+**Time:** estimated 1.5 h implement, 1.5 h verify with 30–40 min of Finn's; took plan 6 h 10 min wall (15:32–21:42 UTC, most of it waiting on answers), implement 18 min (21:42–22:00), verify with the first deploy about 30 min (22:00–22:30); Finn's hands-on time in verify a few minutes (two batches of answers, the DNS record, one `run-reviewed` command), not timed.
 
 The data model (projects, sessions, tasks, actions, answers, tags), the API, SQLite, deployed on fe-pro as a stack (account, backups, health endpoint per docker-fe-pro). Minimal or no UI. Design: `docs/design.md` §3.1 (the model), §4 (one central server, the source of truth).
 
-Already decided at setup (2026-11-30): Python 3.14.4, FastAPI 0.165.0 on uvicorn 0.55.0, one worker (single-process). Production port 45650 on `127.0.0.1`, health endpoint `/health` → 200 with no work done; dev port 45651. Account `switchyard` (2010), created by `deploy/bootstrap.md`. Nightly SQLite backup to `/var/backups/switchyard/` on fe-pro, no pull to the laptop. `deploy/` was written at setup with a provisional entry point (`server.app:app`) and database path (`/data/switchyard.db`); this step confirms or changes them. This step records the **Run** command in CLAUDE.md and registers it in `.claude/launch.json` (Finn said yes at setup).
+Already decided at setup (2026-11-30): Python 3.14.4, FastAPI 0.165.0 on uvicorn 0.55.0, one worker (single-process). Production port 45650 on `127.0.0.1`, health endpoint `/health` → 200 with no work done; dev port 45651. Account `switchyard` (2010), created by the bootstrap script `deploy/bootstrap.md` describes. Nightly SQLite backup to `/var/backups/switchyard/` on fe-pro, no pull to the laptop. `deploy/` was written at setup with a provisional entry point (`server.app:app`) and database path (`/data/switchyard.db`); B confirmed both. This step records the **Run** command in CLAUDE.md and registers it in `.claude/launch.json` (Finn said yes at setup).
 
 ## O — Login and machine tokens
 
