@@ -1,0 +1,15 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "switchyard-dev",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": ["-m", "uvicorn", "server.app:app", "--host", "100.64.132.111", "--port", "45651", "--reload"],
+      "port": 45651,
+      "env": {
+        "SWITCHYARD_DB": ".dev/switchyard-dev.db",
+        "SWITCHYARD_DEV_LOGIN_FILE": ".dev/login-secret"
+      }
+    }
+  ]
+}

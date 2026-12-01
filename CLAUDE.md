@@ -39,6 +39,10 @@ These are Switchyard's equivalent of "never corrupt the data": it steers session
 - `deploy/` — the fe-pro Docker stack (`Dockerfile`, `docker-compose.yml`, `deploy.sh`, `bootstrap.md`, the nightly SQLite backup units). The container publishes to `127.0.0.1` only, never `0.0.0.0`: Tailscale is the boundary for the UI and API. **Tripwire:** anything that makes the app reachable from outside the tailnet makes real authentication a prerequisite, its own roadmap step, not a follow-up (step G's public endpoint is that step).
 - `desktop/` — the Tauri desktop shell. **Owned by the laptop checkout** (*Git Workflow*); its own `CLAUDE.md` carries the laptop's rules and commands.
 - `tests/` — the suite. `test_conventions.py` enforces the one-line source comment on every test; `test_codebase_map.py` checks this map against the Python modules under `server/`, `plugin/` and `tools/`.
+- `server/app.py` — the FastAPI app: routes, startup (config from the environment, migrations), the auth gate wired in. The gate is one middleware over the whole app, never a per-route dependency, so a new route is gated by default and an unknown path answers 401 before 404. No API docs page. Step B's API is read-only: nothing writes through it.
+- `server/db.py` — connections, migrations and every query. **The only module that runs SQL.** Every connection turns foreign keys on. Never stores secrets or principals in step B.
+- `server/auth.py` — resolving a request to a principal (the one function step O extends), the gate's allowlist, the dev sign-in (secret file, cookie, form). **Never touches the database** in step B.
+- `tools/seed_dev.py` — fills a dev database with a varied sample through `server/db.py`. **Refuses any path not under the checkout's `.dev/`**, so it can never touch production data.
 - `tools/mutate.py` — the mutation runner Verify uses: works on private copies, never edits the real tree.
 - (Rest TBD — update this map as directories are created.)
 
@@ -55,11 +59,12 @@ These are Switchyard's equivalent of "never corrupt the data": it steers session
 
 ## Commands
 Commands below are for the fe-pro checkout (Linux). The laptop checkout's are in `desktop/CLAUDE.md`.
-- **Run:** none yet — step B creates the server and records its run command here (and offers to register it in `.claude/launch.json`).
+- **Run (dev):** `SWITCHYARD_DB=.dev/switchyard-dev.db SWITCHYARD_DEV_LOGIN_FILE=.dev/login-secret .venv/bin/python -m uvicorn server.app:app --host 100.64.132.111 --port 45651 --reload`. It binds fe-pro's tailnet address, never `0.0.0.0`; the dev sign-in (`/dev-login`, or `Authorization: Bearer <contents of .dev/login-secret>`) is the gate. Registered in `.claude/launch.json`.
+- **Seed the dev database:** `.venv/bin/python tools/seed_dev.py` (writes `.dev/switchyard-dev.db`; refuses anything outside `.dev/`).
 - **Dev port:** 45651 (production is 45650 on the same box; Finn keeps services on 456x0, with 456x1 for a second port).
 - If the dev port is occupied, it's usually another chat's server — **stop and ask me to free it** rather than picking another port or skipping the verification.
 - **Stray processes:** a session stops what it started (a dev server, anything in the background). Stop things by PID, never `pkill -f`: run through the shell tool, its pattern matches the tool's own shell and kills it (exit 144, no output).
-- **Test:** `.venv/bin/python -m pytest` (`-m` pins the venv interpreter rather than relying on a shim). `/flow implement` runs it before handing off and `/flow verify` gates the finish-up on it. If a full run can outlast a tool call's 2-minute default, give the call a longer timeout or run it in the background: a run killed mid-way skips its teardown.
+- **Test:** `.venv/bin/python -m pytest` (`-m` pins the venv interpreter rather than relying on a shim). About 1 second (66 tests, 2026-12-01). `/flow implement` runs it before handing off and `/flow verify` gates the finish-up on it. If a full run can outlast a tool call's 2-minute default, give the call a longer timeout or run it in the background: a run killed mid-way skips its teardown.
 - **Coverage:** `.venv/bin/python -m pytest --cov=<module>`, one `--cov` per module touched.
 - Lint / format: none
 - **Deploy:** `deploy/deploy.sh` — Finn runs it on fe-pro as himself (`/srv/stacks/switchyard/repo/deploy/deploy.sh`) after a branch is merged to `main` and pushed. One-time server setup is `deploy/bootstrap.md`.

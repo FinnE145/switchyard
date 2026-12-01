@@ -14,3 +14,4 @@ docs
 *.db-shm
 *.env
 .claude
+.dev

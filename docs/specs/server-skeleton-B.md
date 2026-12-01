@@ -6,6 +6,16 @@ Step B of `docs/Planning/roadmap.md`.
 - Implement: about 1.5 h wall, about 5 min of Finn's.
 - Verify, including the first production deploy: about 1.5 h wall, 30–40 min of Finn's (the Cloudflare DNS record, one `run-reviewed` script, clone, env file and `compose up` as `finne`, a browser check on dev and production).
 
+## Where the implementation departed (2026-12-01)
+- **The secret file's contents are stripped of surrounding whitespace**, and an empty file refuses to start (an empty secret would let an empty bearer through).
+- **Config is read at startup, not at import.** `create_app(Config)` takes it for tests; `server.app:app` reads the environment in its lifespan. Before startup has finished the gate has no auth config and refuses everything but `/health`.
+- **A wrong `POST /dev-login` answers 401** (with the form and "Wrong secret.").
+- **Task JSON** has `place` and `continue_to` in place of `place_tag_id` and `continue_to_task_id`, a `draft` boolean, and a `superseded` boolean next to `superseded_at` (also on actions); `hidden_at` is never emitted. The session endpoint adds `project_id` to the session's fields.
+- **Projects sort by name case-insensitively**, then id.
+- **`tools/seed_dev.py` inserts through `db.insert`**, so `server/db.py` stays the only module that runs SQL. It refuses a database that already has projects.
+- **`httpx==0.29.0` is added to `requirements.txt`** (the pin CLAUDE.md already names for the plugin): FastAPI's `TestClient` needs it. It prints a deprecation notice suggesting `httpx2`; harmless, left alone.
+- **A session of a hidden project is still served by id.** The spec hides only a hidden session; what hiding a project does to its sessions is left to the step that writes it.
+
 ## What this step is
 
 The Switchyard server: the SQLite schema for the whole model (projects, sessions, tasks, actions, answers, tags), a storage module that creates and upgrades it, a **read-only** JSON API over it, an auth gate in front of every route that **fails closed**, a simple dev sign-in, and the first production deploy on fe-pro. Design read for it: `docs/design.md` §3.1, §3.2, §4.
