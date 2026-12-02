@@ -277,3 +277,32 @@ def test_a_sign_up_that_loses_the_race_for_the_account_signs_nobody_in(
     assert "set-cookie" not in response.headers
     with db_conn(db_path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM sign_ins").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("authorization", ["Bearer nonsense", "Bearer sy_nonsense", "Basic Zm9vOmJhcg==",
+                                           "bearer"])
+def test_a_bad_authorization_header_never_falls_back_to_the_cookie(dev_client, outbox, authorization):
+    # source: docs/specs/login-O.md "Where the implementation departed" -- a request with an Authorization header is decided by it alone, never by a cookie
+    sign_up(dev_client, outbox)
+    assert dev_client.get("/api/whoami", headers={"Authorization": authorization}).status_code == 401
+    assert dev_client.get("/api/whoami").json() == {"kind": "finn"}
+
+
+def test_only_a_bearer_header_is_exempt_from_the_origin_check(dev_client, outbox):
+    # source: docs/specs/login-O.md "The gate after O" -- bearer-token requests are exempt; every other non-GET needs the configured Origin
+    sign_up(dev_client, outbox)
+    stranger = new_browser(dev_client)
+    response = stranger.post("/login", data={"email": EMAIL, "password": PASSWORD},
+                             headers={"Authorization": "Basic Zm9vOmJhcg==",
+                                      "Origin": "https://evil.example"})
+    assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
+
+
+def test_a_cross_site_delete_is_refused(dev_client, outbox, db_path):
+    # source: docs/specs/login-O.md "The gate after O" -- every request with a method other than GET/HEAD/OPTIONS must carry the configured Origin
+    sign_up(dev_client, outbox)
+    note = dev_client.post("/api/test-notes", json={"body": "keep me", "project_id": None}).json()
+    refused = dev_client.delete(f"/api/test-notes/{note['id']}",
+                                headers={"Origin": "https://evil.example"})
+    assert refused.status_code == 403
+    assert [n["body"] for n in dev_client.get("/api/test-notes").json()["notes"]] == ["keep me"]

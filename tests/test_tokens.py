@@ -340,3 +340,86 @@ def test_allowed_is_the_check_and_unknown_principals_get_nothing():
     assert auth.allowed(token, "write", 3, None) is False
     assert auth.allowed(token, "read", None, None) is False
     assert auth.allowed_anywhere(token, "read") and not auth.allowed_anywhere(token, "write")
+
+
+def test_dev_reads_and_deletes_every_note_through_the_check(world, auth_header):
+    # source: docs/specs/login-O.md "Machine tokens" -- `finn` and `dev` pass every check
+    client, ids, notes = world
+    dev = client.get("/api/test-notes", headers=auth_header).json()["notes"]
+    assert {n["body"] for n in dev} == {"in alpha", "in beta", "no project"}
+    assert client.delete(f"/api/test-notes/{notes['beta']}", headers=auth_header).status_code == 204
+
+
+@pytest.mark.parametrize("level,need,allowed", [
+    ("read", "read", True), ("read", "write", False), ("write", "write", True), ("none", "read", False)])
+def test_the_own_area_allows_exactly_its_level_on_what_the_token_made(level, need, allowed):
+    # source: docs/specs/login-O.md "Machine tokens" -- each area none, read or write (write includes read); only what this token created
+    token = auth.Principal("machine", token_id=5, level_own=level)
+    assert auth.allowed(token, need, None, 5) is allowed
+    assert auth.allowed(token, need, None, 6) is False
+
+
+def test_projects_ticked_for_a_token_without_the_projects_area_are_not_kept(world):
+    # source: docs/specs/login-O.md "Machine tokens" -- chosen projects is an area of its own; a token's access never widens after it is made
+    client, ids, notes = world
+    raw = _make(client, everything="read", projects="none", project=[str(ids["Alpha"])])
+    assert client.get("/api/whoami", headers=_bearer(raw)).json()["permissions"]["project_ids"] == []
+
+
+# -- step B's read routes, through the same check -----------------------------
+
+def _b_world(world, db_path):
+    client, ids, notes = world
+    with closing(db.connect(db_path)) as conn:
+        sessions = {
+            "alpha": db.insert(conn, "sessions", project_id=ids["Alpha"], kind="claude_code",
+                               external_id="s-alpha", created_at="2026-12-01T00:00:00Z"),
+            "beta": db.insert(conn, "sessions", project_id=ids["Beta"], kind="claude_code",
+                              external_id="s-beta", created_at="2026-12-01T00:00:00Z"),
+            "loose": db.insert(conn, "sessions", project_id=None, kind="chat",
+                               external_id="s-loose", created_at="2026-12-01T00:00:00Z"),
+        }
+    return client, ids, sessions
+
+
+@pytest.mark.parametrize("everything,projects,own,chosen,listed", [
+    ("none", "none", "none", [], set()),
+    ("none", "none", "write", [], set()),
+    ("read", "none", "none", [], {"Alpha", "Beta"}),
+    ("none", "read", "none", ["Alpha"], {"Alpha"}),
+    ("none", "write", "none", ["Alpha", "Beta"], {"Alpha", "Beta"}),
+])
+def test_a_token_reads_only_the_projects_and_sessions_its_permissions_reach(
+        world, db_path, everything, projects, own, chosen, listed):
+    # source: docs/specs/login-O.md "Principals" -- a machine token reads and writes what its permissions allow; a token may do something if any area allows it
+    client, ids, sessions = _b_world(world, db_path)
+    raw = _make(client, everything=everything, projects=projects, own=own,
+                project=[str(ids[name]) for name in chosen])
+    head = _bearer(raw)
+    assert {p["name"] for p in client.get("/api/projects", headers=head).json()["projects"]} == listed
+    for name in ("Alpha", "Beta"):
+        want = 200 if name in listed else 404
+        assert client.get(f"/api/projects/{ids[name]}", headers=head).status_code == want, name
+        session = sessions[name.lower()]
+        assert client.get(f"/api/sessions/{session}", headers=head).status_code == want, name
+    # A session in no project is reached only through the everything area.
+    loose = client.get(f"/api/sessions/{sessions['loose']}", headers=head).status_code
+    assert loose == (200 if everything != "none" else 404)
+
+
+def test_what_a_token_cannot_read_answers_like_what_does_not_exist(world, db_path):
+    # source: docs/specs/login-O.md "Test write endpoint" -- 404 if it can't be read
+    client, ids, sessions = _b_world(world, db_path)
+    raw = _make(client, projects="read", project=[str(ids["Alpha"])])
+    unreadable = client.get(f"/api/projects/{ids['Beta']}", headers=_bearer(raw))
+    absent = client.get("/api/projects/99999", headers=_bearer(raw))
+    assert (unreadable.status_code, unreadable.json()) == (absent.status_code, absent.json())
+
+
+def test_finn_and_dev_still_read_every_project(world, db_path, auth_header):
+    # source: docs/specs/login-O.md "Machine tokens" -- `finn` and `dev` pass every check
+    client, ids, sessions = _b_world(world, db_path)
+    for headers in ({}, auth_header):
+        assert {p["name"] for p in client.get("/api/projects", headers=headers).json()["projects"]
+                } == {"Alpha", "Beta"}
+        assert client.get(f"/api/sessions/{sessions['loose']}", headers=headers).status_code == 200

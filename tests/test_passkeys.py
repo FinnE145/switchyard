@@ -235,7 +235,7 @@ def test_a_passkey_renews_the_fresh_check(prod_account, clock):
     done = prod_account.post("/account/fresh/passkey/verify", json={
         "credential": phone.sign(options), "next": "/account/tokens"})
     assert done.json() == {"next": "/account/tokens"}
-    assert prod_account.get("/account/tokens").status_code == 200
+    assert prod_account.get("/account/tokens", follow_redirects=False).status_code == 200
     # A sign-in challenge can't stand in for the fresh check, nor the reverse.
     clock.advance(601)
     options = new_browser(prod_account).post("/login/passkey/options").json()

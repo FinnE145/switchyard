@@ -560,9 +560,9 @@ def test_a_totp_code_renews_the_check_and_it_returns_to_where_it_was_going(
         "kind": "totp", "code": totp_now(secret), "next": "/account/tokens"},
         follow_redirects=False)
     assert done.headers["location"] == "/account/tokens"
-    assert account_client.get("/account/tokens").status_code == 200
+    assert account_client.get("/account/tokens", follow_redirects=False).status_code == 200
     clock.advance(599)
-    assert account_client.get("/account/tokens").status_code == 200
+    assert account_client.get("/account/tokens", follow_redirects=False).status_code == 200
     clock.advance(2)
     assert account_client.get("/account/tokens", follow_redirects=False).status_code == 303
 
@@ -577,7 +577,7 @@ def test_an_emailed_code_renews_the_check_when_there_is_no_totp(account_client, 
         "kind": "email", "code": outbox_code(outbox), "next": "/account/password"},
         follow_redirects=False)
     assert done.headers["location"] == "/account/password"
-    assert account_client.get("/account/password").status_code == 200
+    assert account_client.get("/account/password", follow_redirects=False).status_code == 200
 
 
 def test_a_fresh_check_belongs_to_one_sign_in(account_client, outbox, clock):
@@ -585,7 +585,7 @@ def test_a_fresh_check_belongs_to_one_sign_in(account_client, outbox, clock):
     clock.advance(601)
     other = new_browser(account_client)
     sign_in_with_email_code(other, outbox)
-    assert other.get("/account/password").status_code == 200
+    assert other.get("/account/password", follow_redirects=False).status_code == 200
     assert _asks_for_a_second_factor(account_client.get("/account/password",
                                                         follow_redirects=False))
 
@@ -646,3 +646,25 @@ def test_a_voided_emailed_code_does_not_come_back_when_the_newer_one_is_spent(
         for _ in range(5):
             account.check_code(conn, "sign_in", wrong)
         assert account.check_code(conn, "sign_in", older) is False
+
+
+def test_a_secret_the_key_cannot_open_is_refused_clearly_and_logged(account_client, db_path, outbox,
+                                                                    clock, caplog):
+    # source: docs/specs/login-O.md "Second factors" -- losing the key only means TOTP must be set up again; CLAUDE.md "no failure is silent"
+    secret = setup_totp(account_client, db_path)
+    account_client.app.state.key = bytes(32)          # the key file was lost and a new one made
+    clock.advance(30)
+    browser = new_browser(account_client)
+    refused = _totp_login(browser, secret)
+    assert refused.status_code == 503
+    assert account.UNREADABLE in refused.text.replace("&#x27;", "'")
+    assert "secret key file changed" in caplog.text
+    assert db.get_throttle(db_conn(db_path), "code") == (0, None)   # not counted as a wrong try
+    # The way back still works: an emailed code signs in.
+    browser.post("/login/email", data={})
+    assert _second(browser, "email", outbox_code(outbox)).status_code == 303
+    assert _signed_in(browser)
+    clock.advance(601)
+    fresh = browser.post("/account/fresh", data={"kind": "totp", "code": totp_now(secret),
+                                                 "next": "/account"})
+    assert fresh.status_code == 503 and "can&#x27;t be checked" in fresh.text

@@ -21,6 +21,7 @@ import pyotp
 import segno
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from webauthn import (
     generate_authentication_options, generate_registration_options, options_to_json,
@@ -142,6 +143,22 @@ def decrypt(key, token):
     return AESGCM(key).decrypt(raw[:12], raw[12:], b"switchyard-totp").decode("utf-8")
 
 
+#: What the pages say when the stored secret won't decrypt (see `_readable`).
+UNREADABLE = "The authenticator app can't be checked. Use another way."
+
+
+def _readable(key, token):
+    """The secret, or None when this key can't open it: the key file was lost
+    or replaced, so every code would fail. Logged, so it is never silent; the
+    way back is an emailed or recovery code, or the reset command."""
+    try:
+        return decrypt(key, token)
+    except InvalidTag:
+        log.warning("the authenticator secret can't be decrypted: the secret key file changed. "
+                    "Sign in another way and set TOTP up again, or run the reset command.")
+        return None
+
+
 def new_totp_secret():
     return pyotp.random_base32()
 
@@ -175,11 +192,14 @@ def _totp_step(secret, code):
 
 def verify_totp(conn, key, code):
     """True once per code: the accepted step is stored, and a step at or before
-    it is refused."""
+    it is refused. None when the secret can't be decrypted (no code could pass)."""
     row = db.get_account(conn)
     if row is None or row["totp_secret_enc"] is None:
         return False
-    step = _totp_step(decrypt(key, row["totp_secret_enc"]), code)
+    secret = _readable(key, row["totp_secret_enc"])
+    if secret is None:
+        return None
+    step = _totp_step(secret, code)
     return step is not None and db.advance_totp_step(conn, step)
 
 
@@ -192,7 +212,8 @@ def begin_totp_setup(conn, key):
 
 def pending_totp_secret(conn, key):
     row = db.get_account(conn)
-    return decrypt(key, row["totp_pending_enc"]) if row and row["totp_pending_enc"] else None
+    # Unreadable is the same as none: the setup page starts a new one.
+    return _readable(key, row["totp_pending_enc"]) if row and row["totp_pending_enc"] else None
 
 
 def confirm_totp_setup(conn, key, code):

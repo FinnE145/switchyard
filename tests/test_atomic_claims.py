@@ -98,3 +98,12 @@ def test_a_totp_step_only_moves_forward(conn):
     # source: docs/specs/login-O.md "Second factors" -- the last accepted step is stored; a step at or before it is refused
     db.create_account(conn, "a@example.test", "hash")
     assert [db.advance_totp_step(conn, s) for s in (10, 10, 9, 11)] == [True, False, False, True]
+
+
+def test_an_emailed_code_is_used_once_even_when_two_tries_matched_it(conn):
+    # source: docs/specs/login-O.md "Second factors" -- emailed codes are single use
+    db.insert_code(conn, "sign_in", "hash", 600)
+    first, second = db.spend_code_try(conn, "sign_in", 5), db.spend_code_try(conn, "sign_in", 5)
+    assert first["id"] == second["id"]
+    assert db.use_code(conn, first["id"]) is True
+    assert db.use_code(conn, second["id"]) is False

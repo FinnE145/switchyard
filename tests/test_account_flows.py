@@ -21,6 +21,7 @@ def _count(db_path, table):
 
 @pytest.mark.parametrize("email,password,again,message", [
     ("finn@example.test", "short", "short", "Use at least 12 characters."),
+    ("finn@example.test", "x" * 11, "x" * 11, "Use at least 12 characters."),
     ("finn@example.test", "x" * 1025, "x" * 1025, "Use at most 1,024 characters."),
     ("finn@example.test", PASSWORD, PASSWORD + "!", "The passwords don't match."),
     ("not-an-address", PASSWORD, PASSWORD, "Enter a valid email address."),
@@ -324,11 +325,16 @@ def test_sign_out_everywhere_ends_every_sign_in_this_one_included(dev_client, ou
     other = new_browser(dev_client)
     sign_in_with_email_code(other, outbox)
     assert other.get("/api/whoami").status_code == 200
+    kept = dev_client.cookies.get("switchyard_session")
     response = dev_client.post("/account/sign-ins/revoke-all", follow_redirects=False)
     assert response.headers["location"] == "/login?msg=signed_out"
     assert "Max-Age=0" in response.headers["set-cookie"]
     assert dev_client.get("/api/whoami").status_code == 401
     assert other.get("/api/whoami").status_code == 401
+    # Ended on the server, not only dropped by this browser: a copy of the cookie is dead too.
+    stolen = new_browser(dev_client)
+    stolen.cookies.set("switchyard_session", kept)
+    assert stolen.get("/api/whoami").status_code == 401
 
 
 def test_signing_out_one_leaves_the_others_and_this_one_goes_to_login(dev_client, outbox, db_path):
@@ -492,3 +498,42 @@ def test_a_huge_password_is_cut_before_it_is_hashed(dev_client, outbox, monkeypa
     monkeypatch.setattr(account, "_hasher", Spy(account._hasher))
     response = password_step(new_browser(dev_client), password="x" * 5000)
     assert response.status_code == 401 and seen == [1025]
+
+
+def test_a_signed_out_sign_in_leaves_the_list(dev_client, outbox):
+    # source: docs/specs/login-O.md "The account pages" -- sign-ins: every active one
+    sign_up(dev_client, outbox)
+    other = new_browser(dev_client)
+    sign_in_with_email_code(other, outbox)
+    page = dev_client.get("/account").text
+    ids = re.findall(r"/account/sign-ins/(\d+)/revoke", page)
+    assert len(ids) == 2
+    mine = re.search(r"\(this one\).*?/account/sign-ins/(\d+)/revoke", page).group(1)
+    theirs = next(i for i in ids if i != mine)
+    dev_client.post(f"/account/sign-ins/{theirs}/revoke")
+    assert re.findall(r"/account/sign-ins/(\d+)/revoke", dev_client.get("/account").text) == [mine]
+
+
+@pytest.mark.parametrize("user_agent,label", [
+    ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+     "Version/18.0 Safari/605.1.15", "Safari on macOS"),
+    ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+     "Chrome/131.0 Safari/537.36 Edg/131.0", "Edge on Windows"),
+    ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+     "CriOS/131.0 Mobile/15E148 Safari/604.1", "Chrome on iPhone"),
+    ("", "Browser on unknown system")])
+def test_the_device_label_is_browser_and_os(user_agent, label):
+    # source: docs/specs/login-O.md "The account pages" -- a coarse device label from its User-Agent (browser and OS)
+    from server import account
+    assert account.device_label(user_agent) == label
+
+
+def test_sign_up_says_when_the_hourly_cap_is_reached(dev_client, outbox, clock):
+    # source: docs/specs/login-O.md "Throttling" -- emailed codes (sign-up included) are capped at 5 sends an hour; no failure is silent
+    form = {"email": EMAIL, "password": PASSWORD, "again": PASSWORD}
+    for _ in range(5):
+        assert dev_client.post("/signup", data=form).status_code == 200
+    capped = dev_client.post("/signup", data=form)
+    assert capped.status_code == 503
+    assert "Too many codes sent. Try again later." in capped.text
+    assert len(outbox_mails(outbox)) == 5

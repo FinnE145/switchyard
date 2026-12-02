@@ -98,3 +98,30 @@ def test_html_error_pages_are_never_cached(dev_client):
     # source: docs/specs/login-O.md "Pages" -- sign-in pages hold nothing that should be stored
     assert dev_client.get("/login").headers["cache-control"] == "no-store"
     assert dev_client.get("/static/style.css").headers.get("cache-control") != "no-store"
+
+
+def test_a_quote_in_a_reflected_value_cannot_leave_its_attribute(dev_client):
+    # source: docs/specs/login-O.md "Pages" -- values are escaped
+    page = dev_client.post("/signup", data={"email": 'a" autofocus x="@example.test',
+                                            "password": "short", "again": "short"}).text
+    assert 'value="a&quot; autofocus x=&quot;@example.test"' in page
+
+
+def test_an_error_carries_a_word_not_only_a_style(dev_client):
+    # source: docs/specs/login-O.md "Pages" -- every error and status that matters carries text, never colour alone
+    page = dev_client.post("/login", data={"email": EMAIL, "password": "wrong"}).text
+    assert "<strong>Error:</strong> Wrong email or password." in page
+
+
+def test_the_sign_in_page_offers_sign_up_only_while_no_account_exists(dev_client, outbox):
+    # source: docs/specs/login-O.md "The account and sign-up" -- sign-up is reachable only while no account exists
+    assert 'href="/signup"' in dev_client.get("/login").text
+    sign_up(dev_client, outbox)
+    assert 'href="/signup"' not in new_browser(dev_client).get("/login").text
+
+
+def test_emailed_codes_are_offered_off_only_with_totp(dev_client, outbox):
+    # source: docs/specs/login-O.md "Second factors" -- emailed codes can be turned off only while TOTP is set up
+    sign_up(dev_client, outbox)
+    page = dev_client.get("/account").text
+    assert "Emailed codes: on" in page and "Turn emailed codes off" not in page

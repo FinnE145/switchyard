@@ -489,6 +489,7 @@ def _loaded_account(client, outbox, db_path):
     other = new_browser(client)
     sign_in_with_email_code(other, outbox)        # before TOTP exists, so an emailed code does it
     secret = setup_totp(client, db_path)
+    client.post("/account/emailed-codes/off")     # so the command has them to turn back on
     client.post("/account/recovery")
     with closing(db.connect(db_path)) as conn:
         db.insert_passkey(conn, b"cred", b"key", 0, "Phone")
@@ -519,6 +520,8 @@ def test_the_reset_command_clears_what_it_should_and_keeps_tokens(
     assert signed_in.get("/api/whoami", headers={"Authorization": f"Bearer {token}"}
                          ).json()["kind"] == "machine"
     assert password_step(new_browser(signed_in)).status_code == 401      # no password at all now
+    # Not even the stand-in the check verifies against when there is no hash.
+    assert password_step(new_browser(signed_in), password="not-a-real-password").status_code == 401
     assert _security(outbox)[-1][1] == (
         f"The reset command was run at 2026-12-02 07:00 EST.\n{LINE}")
     link = [line for line in printed if "/reset/" in line]
@@ -651,3 +654,40 @@ def test_pages_does_not_import_the_deciders():
     # source: docs/specs/login-O.md "Module layout and invariants" -- pages.py never decides who someone is
     text = _sources()["pages.py"]
     assert "import auth" not in text and "from server import" not in text
+
+
+def test_a_recovery_code_sign_in_whose_security_email_fails_says_so(clock, prod_client, mailbox, db_path):
+    # source: docs/specs/login-O.md "Mail" -- a failed security email is logged and shown on the page
+    prod_client.post("/signup", data={"email": EMAIL, "password": PASSWORD, "again": PASSWORD})
+    prod_client.post("/signup/confirm", data={"code": code_in(mailbox.bodies()[-1])})
+    codes = re.findall(r"<code>([A-Z2-7-]{19})</code>", prod_client.post("/account/recovery").text)
+    browser = new_browser(prod_client)
+    password_step(browser)
+    mailbox.answer = {"data": {"succeeded": 0, "failed": 1, "error_code": "E_X"}}
+    done = browser.post("/login/second", data={"kind": "recovery", "code": codes[0], "next": "/account"},
+                        follow_redirects=False)
+    assert done.headers["location"] == "/account?mail=0"
+    assert "Couldn't send the security email." in html.unescape(browser.get(done.headers["location"]).text)
+
+
+def test_a_reset_link_whose_security_email_fails_says_so(clock, prod_client, mailbox):
+    # source: docs/specs/login-O.md "Mail" -- the password changed (any route) sends the security email; a failed one is logged and shown on the page
+    prod_client.post("/signup", data={"email": EMAIL, "password": PASSWORD, "again": PASSWORD})
+    prod_client.post("/signup/confirm", data={"code": code_in(mailbox.bodies()[-1])})
+    stranger = new_browser(prod_client)
+    stranger.post("/forgot", data={"email": EMAIL})
+    token = link_in(mailbox.bodies()[-1])
+    mailbox.answer = {"data": {"succeeded": 0, "failed": 1, "error_code": "E_X"}}
+    new = "another long password"
+    done = stranger.post(f"/reset/{token}", data={"password": new, "again": new},
+                         follow_redirects=False)
+    assert done.headers["location"] == "/login?msg=reset&mail=0"
+    page = html.unescape(stranger.get(done.headers["location"]).text)
+    assert "Password set. Sign in." in page and "Couldn't send the security email." in page
+    assert password_step(new_browser(prod_client), password=new).status_code == 303
+    mailbox.answer = {"data": {"succeeded": 1, "failed": 0}}
+    stranger.post("/forgot", data={"email": EMAIL})
+    again = stranger.post(f"/reset/{link_in(mailbox.bodies()[-1])}",
+                          data={"password": PASSWORD, "again": PASSWORD}, follow_redirects=False)
+    assert again.headers["location"] == "/login?msg=reset"
+    assert "Couldn't send" not in html.unescape(stranger.get("/login?msg=reset").text)

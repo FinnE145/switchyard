@@ -235,7 +235,7 @@ def create_app(config=None, mail_transport=None):
         auth.clear_cookie(response, config_, config_.pending_cookie)
 
     @app.get("/login")
-    def login_page(request: Request, next: str = "", msg: str = ""):
+    def login_page(request: Request, next: str = "", msg: str = "", mail: str = ""):
         principal = principal_of(request)
         if principal is not None and principal.kind == "finn":
             return _go(auth.safe_next(next))
@@ -243,6 +243,7 @@ def create_app(config=None, mail_transport=None):
             no_account = not db.account_exists(conn)
         return _page(pages.login_page(auth.safe_next(next) if next else "",
                                       pages.MESSAGES.get(msg, ""),
+                                      problem="Couldn't send the security email." if mail == "0" else "",
                                       passkey=request.app.state.auth.secure,
                                       signup=no_account))
 
@@ -311,6 +312,9 @@ def create_app(config=None, mail_transport=None):
                 return retry(account.throttle_message(wait), 429)
             if kind == "totp" and totp:
                 good = account.verify_totp(conn, request.app.state.key, code)
+                if good is None:
+                    # Not a wrong try: no code could pass (account.UNREADABLE).
+                    return retry(account.UNREADABLE, 503)
             elif kind == "email" and emailed:
                 good = account.check_code(conn, "sign_in", code)
             elif kind == "recovery":
@@ -413,8 +417,9 @@ def create_app(config=None, mail_transport=None):
             # doesn't burn it; and spent atomically, so it can't be used twice.
             if not db.use_reset_link(conn, auth.digest(token)):
                 return _page(pages.reset_page(False), 400)
-            finish_password_change(conn, request, None, password)
-        return _go("/login?msg=reset")
+            sent = finish_password_change(conn, request, None, password)
+        # A failed security email is shown, never silent (login-O spec, "Mail").
+        return _go("/login?msg=reset" + ("" if sent else "&mail=0"))
 
     def finish_password_change(conn, request, keep_sign_in_id, password):
         """A new password, from any route: every other sign-in ends and any
@@ -643,6 +648,8 @@ def create_app(config=None, mail_transport=None):
                 return retry(account.throttle_message(wait), 429)
             if kind == "totp" and totp:
                 good = account.verify_totp(conn, request.app.state.key, form.get("code", ""))
+                if good is None:
+                    return retry(account.UNREADABLE, 503)
             elif kind == "email" and emailed:
                 good = account.check_code(conn, "fresh", form.get("code", ""))
             else:
@@ -750,22 +757,34 @@ def create_app(config=None, mail_transport=None):
                                 "project_ids": list(principal.project_ids),
                                 "own": principal.level_own}}
 
+    # B's read routes go through the same check as everything else: a token
+    # reads only what its permissions reach (B wrote these before tokens
+    # existed, and a token with no permissions at all could read every
+    # project). B's rows record no creator, so the own area reaches none of
+    # them. What a principal can't read answers like what doesn't exist.
+
+    def readable(request, project_id):
+        return auth.allowed(request.state.principal, "read", project_id, None)
+
     @app.get("/api/projects")
     def projects(request: Request):
         with closing(db.connect(request.app.state.db_path)) as conn:
-            return {"projects": db.list_projects(conn)}
+            listed = db.list_projects(conn)
+        return {"projects": [p for p in listed if readable(request, p["id"])]}
 
     @app.get("/api/projects/{project_id}")
     def project(request: Request, project_id: int):
         with closing(db.connect(request.app.state.db_path)) as conn:
             found = db.get_project(conn, project_id)
-        return found if found is not None else _not_found()
+        return found if found is not None and readable(request, project_id) else _not_found()
 
     @app.get("/api/sessions/{session_id}")
     def session(request: Request, session_id: int):
         with closing(db.connect(request.app.state.db_path)) as conn:
             found = db.get_session(conn, session_id)
-        return found if found is not None else _not_found()
+        if found is None or not readable(request, found["project_id"]):
+            return _not_found()
+        return found
 
     def note_json(row):
         return {"id": row["id"], "body": row["body"], "project_id": row["project_id"],
