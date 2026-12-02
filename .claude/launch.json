@@ -8,7 +8,10 @@
       "port": 45651,
       "env": {
         "SWITCHYARD_DB": ".dev/switchyard-dev.db",
-        "SWITCHYARD_DEV_LOGIN_FILE": ".dev/login-secret"
+        "SWITCHYARD_DEV_LOGIN_FILE": ".dev/login-secret",
+        "SWITCHYARD_ORIGIN": "http://100.64.132.111:45651",
+        "SWITCHYARD_SECRET_KEY_FILE": ".dev/secret-key",
+        "SWITCHYARD_MAIL_OUTBOX": ".dev/outbox"
       }
     }
   ]

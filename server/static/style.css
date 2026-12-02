@@ -1,0 +1,24 @@
+/* Plain and small: step O's pages only. Step H sets the board's design. */
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.45; }
+body { margin: 0; }
+main { max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.1rem; margin-top: 1.5rem; }
+form { margin: 0.75rem 0; }
+label { display: block; margin: 0.5rem 0; }
+label.inline { display: inline-block; margin-right: 1rem; }
+input, select { display: block; font: inherit; padding: 0.4rem; margin-top: 0.2rem;
+  width: 100%; max-width: 24rem; box-sizing: border-box; }
+input[type="checkbox"] { display: inline; width: auto; }
+button { font: inherit; padding: 0.45rem 0.9rem; margin: 0.4rem 0; cursor: pointer;
+  border: 2px solid currentColor; background: transparent; color: inherit; border-radius: 4px; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+  outline: 3px solid #1a73e8; outline-offset: 2px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid #8884; vertical-align: top; }
+td form { margin: 0; }
+.note { border-left: 4px solid currentColor; padding: 0.3rem 0.7rem; }
+.note.error { border-left-style: double; border-left-width: 6px; }
+.qr svg { max-width: 14rem; height: auto; background: #fff; }
+code { font-family: ui-monospace, monospace; word-break: break-all; }
+nav { margin: 0.5rem 0; }

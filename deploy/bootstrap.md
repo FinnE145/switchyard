@@ -2,7 +2,7 @@
 
 One-time setup. Redeploys after this go through `deploy/deploy.sh`. **`~/SERVER.md` on `fe-pro` is authoritative** over anything assumed here; what is true on the box is in `/srv/fe-pro/services/switchyard.md`.
 
-Production has no way to sign in until roadmap step O: every route except `/health` answers 401.
+Since roadmap step O production has its own sign-in (sign up once, on the first visit, while no account exists); its mail key and origin go into `switchyard.env` by the step's `run-reviewed` script. Everything else answers 401 without one.
 
 ## 1. Point `switchyard.fmje.dev` at the tailnet IP (Finn, in Cloudflare)
 
