@@ -14,7 +14,7 @@ These are Switchyard's equivalent of "never corrupt the data": it steers session
 - **Hooks never slow a session:** per-tool hooks are fire-and-forget; anything synchronous has a short timeout and fails open.
 - **The plugin degrades to in-chat mode**; no failure is silent.
 - **The UI stays tailnet-only**; only the claude.ai MCP endpoint is public, and only behind real auth.
-- **No new notifications.** Switchyard is pull, not push.
+- **No new notifications.** Switchyard is pull, not push. The one exception is security email about the account (a password changed, a second factor removed, a token made: step O's list), which is rare and must reach Finn; nothing about tasks is ever sent.
 - **Colour never carries meaning alone** (deuteranomaly): shape, fill, icon or label too.
 - **Roadmap files are validated** (step F) — an invalid roadmap is flagged on its project page, never crashes the timeline.
 - **The production server is single-process** (one uvicorn worker): it holds long-polls for waiting sessions and live-update connections for the UI in memory.

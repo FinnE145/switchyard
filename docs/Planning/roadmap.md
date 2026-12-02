@@ -19,6 +19,7 @@ What each spec in `docs/specs/` actually covers, and the code it's authoritative
 | spec | scope | primary code | step |
 |---|---|---|---|
 | `server-skeleton-B.md` | the SQLite schema for the whole model and its migrations, the read-only API, the fail-closed auth gate, the dev sign-in, the first deploy | `server/app.py`, `server/db.py`, `server/auth.py`, `tools/seed_dev.py`, `deploy/` | B |
+| `login-O.md` | the one account and sign-up, sign-in (password + TOTP, emailed code or recovery code; passkeys), the account pages and fresh check, recovery and the reset command, machine tokens and the permission check, the test notes, mail through SMTP2GO | `server/auth.py`, `server/account.py`, `server/signup.py`, `server/mail.py`, `server/pages.py`, `server/reset.py`, `server/static/` | O |
 
 ---
 
@@ -93,7 +94,7 @@ Already decided at setup (2026-11-30): Python 3.14.4, FastAPI 0.165.0 on uvicorn
 
 ## O — Login and machine tokens
 
-**Not specced.** Own `/flow plan` session. Split out of B (Finn, 2026-12-01): B's gate fails closed, so production serves nothing but `/health` until this lands.
+**Specced → `docs/specs/login-O.md`** (2026-12-02). That spec is authoritative; the summary below is the shape, not the detail. Split out of B (Finn, 2026-12-01): B's gate fails closed, so production serves nothing but `/health` until this lands.
 
 Finn's sign-in to the board, machine tokens for the plugin, and the test write endpoint for checking auth (Finn asked for it in B; it moved here with the principals that can write). Finn wants a full login on purpose, to try out 2FA codes, sending email and passwords before using them elsewhere.
 
@@ -105,7 +106,7 @@ Already decided (Finn, 2026-12-01):
 - **Per-token permissions:** three areas (everything; chosen projects; only what this token created), each none, read or write; a token gets the union. **No token can ever answer a task**, whatever its settings: only Finn's own sign-in can (CLAUDE.md, Hard rules).
 - B's dev sign-in stays the dev server's; O adds the real principals (`finn`, `machine`) to B's one resolving function (`docs/specs/server-skeleton-B.md`).
 
-To ask in O's plan:
+To ask in O's plan (all answered in the spec, 2026-12-02):
 - **How the mail is sent.** `fmje.dev` is hosted on Finn's iCloud for now. iCloud's SMTP needs an app-specific password, which opens his whole mailbox (personal and work), and it would sit in the env file of a service that goes public in step G. A send-only provider whose key can only send from `fmje.dev`, or moving `fmje.dev` to a mailbox of its own, limits that. (Raised 2026-12-01, not decided.)
 - **Recovery** once the emailed code is off and the authenticator is lost: recovery codes, or a reset command Finn runs on fe-pro (needs root on the box anyway).
 - **Whether machine tokens expire**, or live until revoked (with last-used shown).
