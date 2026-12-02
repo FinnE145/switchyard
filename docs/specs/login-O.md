@@ -21,6 +21,8 @@ Step O of `docs/Planning/roadmap.md`.
 - **Responses carry** `Cache-Control: no-store`, `X-Content-Type-Options`, `Referrer-Policy: same-origin` (`no-referrer` would make browsers send `Origin: null` on form posts, which the origin check refuses) and, on pages, a Content-Security-Policy that allows only the site's own script and style.
 - **Toronto time** falls back to a UTC label when the image has no time zone data.
 - **The library enforces more than the spec on sign counts**: py_webauthn also refuses an equal non-zero count (a replay), not only a lower one.
+- **B's read routes go through `auth.allowed`** (Verify): `GET /api/projects` lists only the projects a token can read, and `/api/projects/{id}` and `/api/sessions/{id}` answer 404 for one it can't, exactly like one that doesn't exist. B's rows record no creator, so the own area reaches none of them, and a session in no project is reached only through "everything". As built, a token with no permissions could read every project and session.
+- **A TOTP secret the key can't open** (the key file lost or replaced) is refused with "The authenticator app can't be checked. Use another way." (503, not counted as a wrong try) and logged, rather than failing with a server error; emailed and recovery codes still work (Verify).
 
 **Why this exists (Finn, 2026-12-02).** The board is tailnet-only, so a PIN would keep it private. Other people's devices share the tailnet, and one left open or stolen shouldn't reach it. Beyond that, the full login is **deliberate practice** for projects that will need one, so it is built the way a public site's would be, and Finn's everyday account is an ordinary account, not a special case.
 

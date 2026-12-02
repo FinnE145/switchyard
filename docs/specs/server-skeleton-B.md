@@ -58,7 +58,7 @@ After this step, production answers `/health` and refuses everything else (there
 All JSON, all behind the gate. Timestamps are ISO 8601 UTC with a `Z`. Hidden things are invisible: never listed, and 404 by id, exactly as if they didn't exist.
 
 - `GET /api/whoami` → `{"kind": "dev"}`.
-- `GET /api/projects` → `{"projects": [...]}`, every project not hidden, each `{id, name, created_at, shelved}` (`shelved` is a boolean), ordered by name.
+- `GET /api/projects` → `{"projects": [...]}`, every project not hidden (since step O, only those the caller may read: `login-O.md`), each `{id, name, created_at, shelved}` (`shelved` is a boolean), ordered by name.
 - `GET /api/projects/{id}` → the project plus `sessions`: its sessions that aren't hidden, newest first, each `{id, kind, external_id, machine, folder, surface, title, created_at}`.
 - `GET /api/sessions/{id}` → the session plus `tasks`, in `position` order. Hidden tasks are left out; superseded ones are included with `superseded: true` (the board shows them as history, "2 superseded"). Each task carries every task column, `place` (the tag name or null), `conditions` (tag names), `depends_on` (task ids), `continue_to` (task id or null), and `actions` in `position` order, each with its `answers` in time order. A hidden session → 404 even though its tasks exist.
 
