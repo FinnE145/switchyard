@@ -1,3 +1,4 @@
+import dataclasses
 import hmac
 import logging
 import os
@@ -22,20 +23,41 @@ def _concrete(path):
     return re.sub(r"\{[^}]+\}", "1", path)
 
 
+#: The routes the spec lets through without a principal (signup only while no account exists).
+ALLOWLIST = {"/health", "/login", "/login/second", "/login/email", "/login/passkey/options",
+             "/login/passkey/verify", "/forgot", "/reset/{token}", "/dev-login",
+             "/signup", "/signup/confirm"}
+
+
 @pytest.mark.parametrize("mode", ["dev", "prod"])
 def test_every_route_except_the_allowlist_refuses_without_credentials(
         mode, dev_client, prod_client):
-    # source: docs/specs/server-skeleton-B.md "Tests" -- the gate fails closed, by enumeration
+    # source: docs/specs/login-O.md "Tests" -- the gate, by enumeration: every route off the allowlist is 401, or 303 to /login for an HTML GET
     client = dev_client if mode == "dev" else prod_client
     routes = _paths(client.app)
     assert "/api/projects" in [p for p, _ in routes]  # the walk isn't vacuous
-    allowed = {"/health", "/dev-login"}
-    gated = [(p, m) for p, methods in routes if p not in allowed for m in methods]
-    assert len(gated) >= 4
+    gated = [(p, m) for p, methods in routes if p not in ALLOWLIST for m in methods]
+    assert len(gated) >= 25
     for path, method in gated:
         response = client.request(method, _concrete(path))
         assert response.status_code == 401, (method, path)
         assert response.json() == {"error": "unauthenticated"}
+        page = client.request(method, _concrete(path), headers={"Accept": "text/html"},
+                              follow_redirects=False)
+        if method == "GET" and not path.startswith("/api/"):
+            assert page.status_code == 303, (method, path)
+            assert page.headers["location"] == "/login?next=" + _concrete(path)
+        else:
+            assert page.status_code == 401, (method, path)
+    # The other side: what is on the allowlist really is reachable.
+    reachable = [(p, m) for p, methods in routes if p in ALLOWLIST for m in methods]
+    assert len(reachable) >= 13
+    for path, method in reachable:
+        if path == "/dev-login" and mode == "prod":
+            continue
+        # A wrong password is a 401 too, but never the gate's own body.
+        response = client.request(method, _concrete(path))
+        assert "unauthenticated" not in response.text, (method, path)
 
 
 def test_an_unknown_path_is_401_not_404_until_authenticated(dev_client, auth_header):
@@ -80,11 +102,11 @@ def test_the_app_before_startup_refuses_everything_but_health(db_path, secret_pa
 
 
 def test_production_mode_refuses_the_dev_secret_and_does_not_serve_dev_login(
-        db_path, secret_path, tmp_path):
+        db_path, secret_path, tmp_path, prod_config):
     # source: docs/specs/server-skeleton-B.md "Tests" -- production mode refuses the dev secret
     Path(secret_path).parent.mkdir(parents=True)
     Path(secret_path).write_text("would-be-secret")
-    with TestClient(create_app(Config(db_path, None))) as client:
+    with TestClient(create_app(prod_config), headers={"Origin": prod_config.origin}) as client:
         bearer = {"Authorization": "Bearer would-be-secret"}
         assert client.get("/api/whoami", headers=bearer).status_code == 401
         client.cookies.set(auth.COOKIE_NAME, auth.cookie_value("would-be-secret"))
@@ -202,28 +224,28 @@ def test_an_existing_secret_file_is_used_as_is(tmp_path):
     assert path.read_text() == "chosen-by-hand\n"
 
 
-def test_an_empty_secret_file_refuses_to_start(tmp_path, db_path):
+def test_an_empty_secret_file_refuses_to_start(tmp_path, db_path, dev_config):
     # characterization -- an empty secret would let an empty bearer through
     path = tmp_path / "secret"
     path.write_text("\n")
     with pytest.raises(ValueError):
         auth.load_or_create_secret(str(path))
     with pytest.raises(ValueError):
-        with TestClient(create_app(Config(db_path, str(path)))):
+        with TestClient(create_app(dataclasses.replace(dev_config, dev_login_file=str(path)))):
             pass
 
 
-def test_the_cookie_survives_a_restart(db_path, secret_path):
+def test_the_cookie_survives_a_restart(db_path, secret_path, dev_config):
     # source: docs/specs/server-skeleton-B.md "Dev sign-in" -- deterministic, survives restarts
-    with TestClient(create_app(Config(db_path, secret_path))) as first:
+    with TestClient(create_app(dev_config), headers={"Origin": dev_config.origin}) as first:
         with open(secret_path, encoding="utf-8") as fh:
             secret = fh.read()
         cookie = first.post("/dev-login", data={"secret": secret}).cookies[auth.COOKIE_NAME]
-    with TestClient(create_app(Config(db_path, secret_path))) as second:
+    with TestClient(create_app(dev_config), headers={"Origin": dev_config.origin}) as second:
         second.cookies.set(auth.COOKIE_NAME, cookie)
         assert second.get("/api/whoami").status_code == 200
     Path(secret_path).write_text("a-new-secret")
-    with TestClient(create_app(Config(db_path, secret_path))) as third:
+    with TestClient(create_app(dev_config), headers={"Origin": dev_config.origin}) as third:
         third.cookies.set(auth.COOKIE_NAME, cookie)
         assert third.get("/api/whoami").status_code == 401
 
@@ -239,20 +261,21 @@ def test_health_does_no_work(tmp_path):
 
 
 def test_startup_logs_the_mode_and_database_but_not_the_secret(
-        caplog, db_path, secret_path, tmp_path):
-    # source: docs/specs/server-skeleton-B.md "Modes" -- one line naming mode and database path, never the secret
+        caplog, db_path, secret_path, tmp_path, dev_config, prod_config):
+    # source: docs/specs/login-O.md "Configuration" -- the startup line names mode, database and origin, never a secret
     caplog.set_level(logging.INFO)
-    with TestClient(create_app(Config(db_path, secret_path))):
+    with TestClient(create_app(dev_config)):
         pass
     secret = Path(secret_path).read_text()
     lines = [r.getMessage() for r in caplog.records if "switchyard:" in r.getMessage()]
-    assert lines == [f"switchyard: dev mode, database {db_path}"]
+    assert lines == [f"switchyard: dev mode, database {db_path}, origin http://100.64.132.111:45651"]
     assert secret not in caplog.text
     caplog.clear()
-    with TestClient(create_app(Config(db_path, None))):
+    with TestClient(create_app(prod_config)):
         pass
     lines = [r.getMessage() for r in caplog.records if "switchyard:" in r.getMessage()]
-    assert lines == [f"switchyard: production mode, database {db_path}"]
+    assert lines == [f"switchyard: production mode, database {db_path}, origin https://switchyard.fmje.dev"]
+    assert "api-key-for-tests" not in caplog.text
 
 
 def test_config_comes_from_the_environment(monkeypatch):

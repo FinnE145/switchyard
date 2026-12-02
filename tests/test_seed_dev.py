@@ -35,13 +35,13 @@ def test_main_refuses_without_creating_anything(tmp_path, capsys):
     assert "refusing" in capsys.readouterr().err
 
 
-def test_the_sample_shows_what_the_read_api_hides_and_shows(tmp_path, db_path, secret_path):
+def test_the_sample_shows_what_the_read_api_hides_and_shows(tmp_path, db_path, secret_path, dev_config):
     # source: docs/specs/server-skeleton-B.md "Module layout" -- the seed is varied: shelved, hidden, draft, superseded, several action types, an answer
     db.migrate(db_path)
     with closing(db.connect(db_path)) as conn:
         seed_dev._fill(conn)
         assert db.project_count(conn) == 3
-    with TestClient(create_app(Config(db_path, secret_path))) as client:
+    with TestClient(create_app(dev_config)) as client:
         secret = Path(secret_path).read_text()
         header = {"Authorization": f"Bearer {secret}"}
         projects = client.get("/api/projects", headers=header).json()["projects"]

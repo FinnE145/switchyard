@@ -37,7 +37,7 @@ def test_a_second_startup_runs_nothing_and_changes_nothing(db_path):
         assert [r["name"] for r in conn.execute("SELECT name FROM projects")] == ["Kept"]
 
 
-def test_a_database_ahead_of_the_list_refuses_to_start(db_path):
+def test_a_database_ahead_of_the_list_refuses_to_start(db_path, prod_config):
     # source: docs/specs/server-skeleton-B.md "Migrations" -- an older build must never write a newer schema
     db.migrate(db_path)
     with closing(db.connect(db_path)) as conn:
@@ -45,7 +45,7 @@ def test_a_database_ahead_of_the_list_refuses_to_start(db_path):
     with pytest.raises(db.SchemaTooNew):
         db.migrate(db_path)
     with pytest.raises(db.SchemaTooNew):
-        with TestClient(create_app(Config(db_path, None))):
+        with TestClient(create_app(prod_config)):
             pass
     assert _version(db_path) == len(db.MIGRATIONS) + 1  # untouched
 
