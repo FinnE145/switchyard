@@ -6,6 +6,22 @@ Step O of `docs/Planning/roadmap.md`.
 - Implement: about 1 h wall, about 5 min of Finn's (questions).
 - Verify, including the deploy: about 1.5 h wall, 30–45 min of Finn's: one `run-reviewed` script that asks for the SMTP2GO key, the redeploy, then signing up, setting up TOTP, adding a passkey on the phone and on a laptop, receiving real email, making a machine token, and the browser checks.
 
+## Where the implementation departed (2026-12-02)
+- **A request with an `Authorization` header is decided by it alone, never by a cookie.** The origin check exempts bearer requests, so a bearer request must not also be able to use the browser's sign-in (B let a bad bearer fall through to the dev cookie).
+- **`Config`** gains `origin`, `secret_key_file`, `smtp2go_key` (kept out of its repr), `mail_from` and `mail_outbox`, and `Config.check()` refuses to start on a missing or malformed origin, a missing key file, production without the SMTP2GO key, an outbox in production, and dev without an outbox. B's test fixtures changed with it (`dev_config`, `prod_config`, a default `Origin` header on the clients) and four B tests now take those fixtures; their assertions stand.
+- **`server/forms.py`** (not in the module list) reads request bodies with a size bound while they stream in (8 KB forms, 64 KB JSON). B's `/dev-login` keeps its own 4 KB check.
+- **`GET /api/whoami` for a machine** answers `{"kind": "machine", "token": <name>, "permissions": {"everything", "projects", "project_ids", "own"}}`, each level `none`, `read` or `write`.
+- **`auth.allowed_anywhere(principal, need)`** (not in the spec) carries "without a project it needs write in any area" for creating a thing that goes into no project; `allowed` is unchanged. A token with only the chosen-projects area can create a project-less note but not read it back.
+- **`/forgot` sends in the background and answers the same for every address**, including when the send fails (that is logged, not shown: showing it would reveal the address was the account's). It is capped at 5 links an hour, which the spec did not say: the endpoint needs no sign-in, so it must not fill Finn's inbox or SMTP2GO's daily limit.
+- **A pending TOTP secret** is held encrypted in `account.totp_pending_enc` until a current code confirms it.
+- **A sign-in lasts "7 days from its last use" inclusively**: a use exactly 7 days later still counts.
+- **The throttle** counts only tries that were checked: a try refused for the wait is not a further failure.
+- **A state-changing request that arrives without a fresh check** (a form posted after the 10 minutes ran out) goes to the fresh page and back to `/account`, not to the form it came from, so the typed values are lost; the pages that take input (password, authenticator, passkey, token) are themselves behind the check, so Finn meets it before typing.
+- **Recovery codes after the first TOTP setup** are offered as the account page's "Make new recovery codes" section (showing "0 left"), not as a forced step.
+- **Responses carry** `Cache-Control: no-store`, `X-Content-Type-Options`, `Referrer-Policy: same-origin` (`no-referrer` would make browsers send `Origin: null` on form posts, which the origin check refuses) and, on pages, a Content-Security-Policy that allows only the site's own script and style.
+- **Toronto time** falls back to a UTC label when the image has no time zone data.
+- **The library enforces more than the spec on sign counts**: py_webauthn also refuses an equal non-zero count (a replay), not only a lower one.
+
 **Why this exists (Finn, 2026-12-02).** The board is tailnet-only, so a PIN would keep it private. Other people's devices share the tailnet, and one left open or stolen shouldn't reach it. Beyond that, the full login is **deliberate practice** for projects that will need one, so it is built the way a public site's would be, and Finn's everyday account is an ordinary account, not a special case.
 
 ## What this step is

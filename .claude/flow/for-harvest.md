@@ -11,3 +11,9 @@ When a phase stops because the model isn't the one it wants (Plan and Verify wan
 
 ## 2026-12-01 — Finn, Verify (step B), backups of changed files
 Root scripts on fe-pro kept the old copy of each file they changed beside it (`stackctl.bak-…`, `Caddyfile.bak-…`, `docker-compose.yml.bak-p2`) and never removed it: about 30 by 2026-12-01, and one in `/etc/dnsmasq.d/` was loaded by dnsmasq as a second config. SERVER.md's *Backups of changed files* is now the rule: the copy goes straight into `/var/backups/retired/<original path>/`, named `<name>.bak-<YYYY-MM-DD>-<project>-<step>`, no more readable than the original, and deleted by the session that made it once the change is verified. Proposed home: the `fe-pro` module's notes (and its script template, if it has one), so every repo's deploy scripts start with it.
+
+## 2026-12-02 — Implement (step O), two traps found by self-review, and a mutation-runner trap
+1. A `Referrer-Policy: no-referrer` header makes browsers send `Origin: null` on same-site form posts, so an origin check on every unsafe request then refuses the app's own forms. Use `same-origin`. Proposed home: a web-app lessons file in the skill, next to anything about CSRF checks.
+2. A middleware that refreshes a session cookie on every response overrides the response that was clearing it (sign-out): the refresh must skip a response that already sets that cookie. A test that signs out and then reads the cookie jar is what finds it.
+3. Mutation runs with real password hashing (Argon2id) took the box to load ~20 with 6 workers. Give the suite a cheap-hashing fixture (autouse, opt out by marker for the one test that needs the real cost) before running mutation; the suite went from ~13 s to ~5 s. Proposed home: `lessons/testing.md`.
+4. A `while pgrep -f "<script>"` wait loop matches its own command line and never ends. Use `ps -eo args | grep -q "[s]cript"`, or wait on the PID. Proposed home: the Implement phase's long-work notes.
