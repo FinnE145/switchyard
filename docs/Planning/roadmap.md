@@ -19,7 +19,7 @@ What each spec in `docs/specs/` actually covers, and the code it's authoritative
 | spec | scope | primary code | step |
 |---|---|---|---|
 | `server-skeleton-B.md` | the SQLite schema for the whole model and its migrations, the read-only API, the fail-closed auth gate, the dev sign-in, the first deploy | `server/app.py`, `server/db.py`, `server/auth.py`, `tools/seed_dev.py`, `deploy/` | B |
-| `login-O.md` | the one account and sign-up, sign-in (password + TOTP, emailed code or recovery code; passkeys), the account pages and fresh check, recovery and the reset command, machine tokens and the permission check, the test notes, mail through SMTP2GO | `server/auth.py`, `server/account.py`, `server/signup.py`, `server/mail.py`, `server/pages.py`, `server/reset.py`, `server/static/` | O |
+| `login-O.md` | the one account and sign-up, sign-in (password + TOTP, emailed code or recovery code; passkeys), the account pages and fresh check, recovery and the reset command, machine tokens and the permission check (B's read routes included), the test notes, mail through SMTP2GO, bounded request bodies, the deploy that turned production's sign-in on | `server/auth.py`, `server/account.py`, `server/signup.py`, `server/mail.py`, `server/pages.py`, `server/reset.py`, `server/forms.py`, `server/static/`, the account half of `server/app.py` and `server/db.py` | O |
 
 ---
 
@@ -55,7 +55,7 @@ Step A took 55 minutes of wall time, 2026-12-01 03:21–04:16 UTC, about 15 of t
 A → B → O → C → D → E → F → G → H → I → J → K → L → M → N
 ```
 
-**A and B have landed** (the Claude Code spike; the server skeleton, deployed with every route but `/health` refused until O). <!-- Verify keeps this line current: "A, B and C have landed — …" -->
+**A, B and O have landed** (the Claude Code spike; the server skeleton; login and machine tokens, deployed 2026-12-02: production has its one account, and tokens are ready for C's plugin). <!-- Verify keeps this line current: "A, B and C have landed — …" -->
 
 The list order is the build order. The reasons behind the less obvious placements:
 - **O (login) comes right after B:** production refuses everything but `/health` until it lands, and C's plugin needs O's machine tokens.
@@ -92,9 +92,10 @@ The data model (projects, sessions, tasks, actions, answers, tags), the API, SQL
 
 Already decided at setup (2026-11-30): Python 3.14.4, FastAPI 0.165.0 on uvicorn 0.55.0, one worker (single-process). Production port 45650 on `127.0.0.1`, health endpoint `/health` → 200 with no work done; dev port 45651. Account `switchyard` (2010), created by the bootstrap script `deploy/bootstrap.md` describes. Nightly SQLite backup to `/var/backups/switchyard/` on fe-pro, no pull to the laptop. `deploy/` was written at setup with a provisional entry point (`server.app:app`) and database path (`/data/switchyard.db`); B confirmed both. This step records the **Run** command in CLAUDE.md and registers it in `.claude/launch.json` (Finn said yes at setup).
 
-## O — Login and machine tokens
+## O — Login and machine tokens ✅ DONE
 
-**Specced → `docs/specs/login-O.md`** (2026-12-02). That spec is authoritative; the summary below is the shape, not the detail. Split out of B (Finn, 2026-12-01): B's gate fails closed, so production serves nothing but `/health` until this lands.
+**Specced → `docs/specs/login-O.md`** (2026-12-02). That spec is authoritative; the summary below is the shape, not the detail.
+**Time:** estimated 1 h implement (5 min of Finn's) and 1.5 h verify with the deploy (30–45 min of Finn's); took implement 1 h 19 min (spec commit 21:01 to last implement commit 22:20 UTC), verify with the deploy about 2 h wall (22:38 UTC to the last production check at 00:35, including a pause for a usage limit; merged 23:12, deployed 23:44). Finn's hands-on time in verify about 20 min: two batches of answers, one `run-reviewed` script and `deploy.sh`, about 5 min setting up the account (TOTP, two passkeys, recovery codes) and about 5 min for the browser round. Verify fixed three gaps (tokens read every project through B's routes; two failures that weren't shown) and 25 tests that could not fail; see the spec's departures. Split out of B (Finn, 2026-12-01): B's gate fails closed, so production serves nothing but `/health` until this lands.
 
 Finn's sign-in to the board, machine tokens for the plugin, and the test write endpoint for checking auth (Finn asked for it in B; it moved here with the principals that can write). Finn wants a full login on purpose, to try out 2FA codes, sending email and passwords before using them elsewhere.
 
