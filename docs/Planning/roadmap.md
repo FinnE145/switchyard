@@ -20,6 +20,7 @@ What each spec in `docs/specs/` actually covers, and the code it's authoritative
 |---|---|---|---|
 | `server-skeleton-B.md` | the SQLite schema for the whole model and its migrations, the read-only API, the fail-closed auth gate, the dev sign-in, the first deploy | `server/app.py`, `server/db.py`, `server/auth.py`, `tools/seed_dev.py`, `deploy/` | B |
 | `login-O.md` | the one account and sign-up, sign-in (password + TOTP, emailed code or recovery code; passkeys), the account pages and fresh check, recovery and the reset command, machine tokens and the permission check (B's read routes included), the test notes, mail through SMTP2GO, bounded request bodies, the deploy that turned production's sign-in on | `server/auth.py`, `server/account.py`, `server/signup.py`, `server/mail.py`, `server/pages.py`, `server/reset.py`, `server/forms.py`, `server/static/`, the account half of `server/app.py` and `server/db.py` | O |
+| `plugin-skeleton-C.md` | the plugin (one stdlib hook script run by `uv`, the marketplace, the token option, the queue, the opt-out), project identity, `POST /api/events`, session state and presence, in-memory activity and live text | `plugin/`, `.claude-plugin/marketplace.json`, `server/events.py`, the session half of `server/db.py` | C |
 
 ---
 
@@ -115,7 +116,7 @@ To ask in O's plan (all answered in the spec, 2026-12-02):
 
 ## C — Plugin skeleton and session hooks
 
-**Not specced.** Own `/flow plan` session.
+**Specced → `docs/specs/plugin-skeleton-C.md`** (2026-12-06). That spec is authoritative; it records where planning departed from what's below (every hook is a command hook, not an HTTP hook).
 
 The plugin package; session registration (machine, folder, surface; mapping sessions to projects); status from Stop/Notification/SessionEnd; presence from UserPromptSubmit; **async per-tool activity events** (the bubbles' data). Design: `docs/design.md` §4 (clients, where the bubble data comes from).
 

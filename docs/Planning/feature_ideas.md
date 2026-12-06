@@ -12,6 +12,10 @@ From the planning chat (`origin-handoff.md` §10, 2026-11-30):
 - **Flow-side verify improvements** from the first answer of the chat, not yet decided: a per-feature record of what's been proven at which commit (S4), verify reordered (all autonomous work first, one batched human round, one fix pass with targeted tests, one full suite + mutation run at the end), batching requested changes into one fix pass. Probably belongs to the flow skill (inside the plugin), possibly folded into E.
 - **Fresh session per verify round** from S4's record instead of resuming the old one. Finn chose to resume for now (contexts stay below ~30%, so the cache miss is acceptable) and wants to try real sessions before deciding.
 
+From step C's plan (2026-12-06):
+
+- **Projects for folders outside git.** C gives a session in a folder outside any git repo no project; Finn may want that changed later.
+
 ## Dropped
 
 Recorded so they aren't re-proposed.

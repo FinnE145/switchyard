@@ -47,13 +47,37 @@ Measured on fe-pro as `agent`, in a scratch folder whose project settings logged
 ### Settings
 - **An unknown hook event name in a settings file stops an interactive start with a warning dialog** (the CLI 2.1.318 doesn't know `PreSkillShellCommand`); the rest of the file still applies. A plugin must use only events the oldest Claude Code it runs on knows.
 
+## Measured (step C's plan, 2026-12-06)
+
+Measured on fe-pro as `agent` with the CLI 2.1.318, in a scratch folder, against a local logging server whose endpoint could sleep 8 s. The sessions were `claude -p` and an interactive CLI in tmux, started with a clean environment (a `claude` started from inside another session inherits its `CLAUDE_CODE_ENTRYPOINT` and `CLAUDE_CODE_HOST_SESSION_ID`).
+
+### HTTP hooks
+- **`async: true` does nothing on an HTTP hook: it still blocks the tool call.** With a PostToolUse HTTP hook on the 8 s endpoint, Bash calls came about 9.5 s apart with `async: true` and without it; against a fast endpoint, 1.3 s apart. The setting is accepted silently.
+- **Header interpolation works for the session's own environment**: `"Authorization": "Bearer $SWY_TOKEN"` with `allowedEnvVars: ["SWY_TOKEN"]` arrived filled in.
+- **An HTTP hook in a plugin can't send the plugin's sensitive option**: `$CLAUDE_PLUGIN_OPTION_TOKEN` (listed in `allowedEnvVars`) arrived empty, and `${user_config.token}` arrived literally. The desktop app doesn't start sessions from a shell profile, so an HTTP hook has no place to get a secret from.
+
+### Async command hooks
+- **An `async: true` command hook doesn't block**: a PostToolUse hook running `curl` to the 8 s endpoint left Bash calls 1.2 s apart, and each POST reached the server about 35 ms after its tool call ended.
+
+### Plugins
+- **A plugin installs from a local marketplace folder** (`claude plugin marketplace add <path>`, then `claude plugin install <name>@<marketplace> --scope project|user`). Installing reports options left unset.
+- **`userConfig` options** are set with `claude plugin configure <plugin> --values-stdin` (a JSON object on stdin, so a secret never sits on a command line) or `--config key=value` at install. A **`sensitive: true`** value goes to `~/.claude/.credentials.json` under `pluginSecrets` (mode 600; the macOS keychain instead, per the binary's schema text, not measured); others go to the user `settings.json` under the plugin's `options`. Uninstalling removes both.
+- **Command hooks get every option as `CLAUDE_PLUGIN_OPTION_<KEY>`**, the sensitive one included, plus `CLAUDE_PLUGIN_ROOT`.
+
+### Sessions
+- **`CLAUDE_CODE_ENTRYPOINT`** in a hook's environment is `cli` for an interactive CLI, `sdk-cli` for `claude -p`, and `claude-desktop` in an app session (read from an app session's own environment, not from a hook in one).
+- **`/clear` starts a new session id** (`SessionStart` with `source: "clear"`); **`--resume` keeps the id** (`source: "resume"`).
+- **A repo's `.claude/settings.json` `env` reaches hook processes** (`"env": {"SWITCHYARD": "off"}` arrived in a SessionStart command hook).
+- **SessionStart output:** `systemMessage` shows in the CLI as `SessionStart:startup says: <text>` above the first prompt, and `hookSpecificOutput.additionalContext` reaches the model. Not checked in the desktop app.
+- **The session's title is in its transcript** (`transcript_path`), not in any hook input: the app's title as `{"type": "custom-title", "customTitle": …}` (also `agent-name`), the CLI's generated one as `{"type": "ai-title", "aiTitle": …}`. Undocumented format.
+
 ## Documented, not yet measured (read in Anthropic's docs, 2026-11-26 to 2026-12-01)
 
 Gathered by the planning chat (`docs/Planning/origin-handoff.md` §11) and the spike. Move each to *Measured*, with its date, once checked.
 
 - **Hooks** fire the same events in the terminal, IDE extensions, the desktop app and cloud sessions. Every hook gets `session_id`, `transcript_path`, `cwd`, `permission_mode`, `hook_event_name`. Default timeouts: 600 s for command, http and mcp_tool hooks (30 s on UserPromptSubmit, 10 s on MessageDisplay); `SessionEnd` gets 1.5 s unless raised. After eight consecutive Stop-hook continuations Claude Code ends the turn anyway (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` raises it). (code.claude.com/docs/en/hooks)
-- **HTTP hooks** POST the hook's JSON to a URL; a non-2xx or connection failure is a non-blocking error unless `onFailure: "block"`. (same)
-- **`"async": true`** command hooks run in the background, timeout not enforced, output delivered next turn. Under `claude -p`, async hooks still running at teardown are killed. (same)
+- **HTTP hooks** (async and headers measured above, 2026-12-06) POST the hook's JSON to a URL; a non-2xx or connection failure is a non-blocking error unless `onFailure: "block"`. (same)
+- **`"async": true`** command hooks (not blocking measured above, 2026-12-06) run in the background, timeout not enforced, output delivered next turn. Under `claude -p`, async hooks still running at teardown are killed. (same)
 - **SessionStart** can return `additionalContext` (≤10,000 chars). (same)
 - **PreToolUse can answer AskUserQuestion**: `permissionDecision: "allow"` plus `updatedInput` with `answers`. (same)
 - **Agent view** (`claude agents`, research preview) lists background sessions; `claude agents --json --all` gives `state` (working/blocked/done/failed/stopped), `status`, `waitingFor`. No documented non-interactive way to send a reply. Background sessions survive closing the terminal and sleep; a reboot stops them; an unattached idle session's process stops after about an hour (pin to keep it). (code.claude.com/docs/en/agent-view)

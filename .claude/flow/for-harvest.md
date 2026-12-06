@@ -20,3 +20,7 @@ Root scripts on fe-pro kept the old copy of each file they changed beside it (`s
 
 ## 2026-12-03 — Verify (step O), a test client that follows redirects hides a gate
 Five fresh-check tests asserted `client.get("/account/tokens").status_code == 200` after renewing the check. Starlette's TestClient (like httpx and requests) follows redirects by default, and the gate's redirect target (`/account/fresh`) is itself a 200 page, so the assertions passed whether or not the check had been renewed; only mutation (dropping the line that marks the sign-in fresh) showed it. A status assertion on anything behind a redirecting gate needs `follow_redirects=False`, or an assertion on the page's own content. Proposed home: `lessons/testing.md`, next to "a test can be neither kind and still be green".
+
+## 2026-12-06 — Finn, Plan (step C), two-machine specs and the opening reminder
+1. **Implement on a spec split across two machines** (a laptop part and a server part, or any other two-machine split) asks which part to work on only when it genuinely can't tell. A session that knows where it is (the laptop checkout or the server one) does its own part without stopping to ask. Proposed home: `phases/implement.md`, and the `two-checkouts` module's Implement notes.
+2. **Every Plan session opens by writing out what the step is**: the step's roadmap entry and the relevant facts from other sources (verified facts, earlier steps' notes), as a reminder for Finn before the first questions. Proposed home: `phases/plan.md`, before *How to ask*.
