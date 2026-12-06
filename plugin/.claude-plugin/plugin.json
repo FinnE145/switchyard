@@ -1,0 +1,23 @@
+{
+  "name": "switchyard",
+  "version": "0.1.0",
+  "description": "Registers Claude Code sessions with a Switchyard server and keeps their state current.",
+  "userConfig": {
+    "server_url": {
+      "type": "string",
+      "title": "Server URL",
+      "description": "The Switchyard server, for example https://switchyard.fmje.dev"
+    },
+    "token": {
+      "type": "string",
+      "title": "Token",
+      "sensitive": true,
+      "description": "This machine's Switchyard token (sy_...)"
+    },
+    "machine": {
+      "type": "string",
+      "title": "Machine name",
+      "description": "Shown for this machine's sessions; the hostname when empty"
+    }
+  }
+}

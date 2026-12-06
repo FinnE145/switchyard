@@ -1,0 +1,14 @@
+{
+  "name": "switchyard",
+  "owner": {
+    "name": "FinnE145"
+  },
+  "plugins": [
+    {
+      "name": "switchyard",
+      "source": "./plugin",
+      "description": "Session hooks for Switchyard"
+    }
+  ],
+  "description": "Switchyard's Claude Code plugin"
+}
