@@ -202,6 +202,22 @@ MIGRATIONS = [
         created_at TEXT NOT NULL
     );
     """,
+    # 3: sessions register themselves (docs/specs/plugin-skeleton-C.md, "Schema").
+    # Added columns can't be NOT NULL without a default, and none needs one.
+    # The unique index is partial: many projects have no identity (B's, and
+    # any a later step makes by hand), and NULLs must not collide.
+    """
+    ALTER TABLE projects ADD COLUMN identity TEXT;
+    ALTER TABLE projects ADD COLUMN created_by_token_id INTEGER REFERENCES machine_tokens(id);
+    CREATE UNIQUE INDEX projects_identity ON projects (identity) WHERE identity IS NOT NULL;
+    ALTER TABLE sessions ADD COLUMN state TEXT
+        CHECK (state IN ('working', 'waiting', 'needs_permission', 'ended'));
+    ALTER TABLE sessions ADD COLUMN state_at TEXT;
+    ALTER TABLE sessions ADD COLUMN last_event_at TEXT;
+    ALTER TABLE sessions ADD COLUMN present_at TEXT;
+    ALTER TABLE sessions ADD COLUMN first_prompt TEXT;
+    ALTER TABLE sessions ADD COLUMN created_by_token_id INTEGER REFERENCES machine_tokens(id);
+    """,
 ]
 
 #: The tables `insert` accepts. The name is spliced into the statement (SQL
@@ -312,6 +328,13 @@ def list_projects(conn):
     return [_project(row) for row in rows]
 
 
+#: What a session read returns (step C added the last five). Spliced into
+#: statements, so a constant and never a caller's text.
+_SESSION_COLUMNS = (
+    "id, kind, external_id, machine, folder, surface, title, created_at, state, "
+    "state_at, last_event_at, present_at, first_prompt")
+
+
 def _project(row):
     return {"id": row["id"], "name": row["name"], "created_at": row["created_at"],
             "shelved": row["shelved_at"] is not None}
@@ -325,7 +348,7 @@ def get_project(conn, project_id):
     if row is None:
         return None
     sessions = conn.execute(
-        "SELECT id, kind, external_id, machine, folder, surface, title, created_at "
+        f"SELECT {_SESSION_COLUMNS} "
         "FROM sessions WHERE project_id = ? AND hidden_at IS NULL "
         "ORDER BY created_at DESC, id DESC", (project_id,)).fetchall()
     project = _project(row)
@@ -336,9 +359,8 @@ def get_project(conn, project_id):
 def get_session(conn, session_id):
     """The session and its tasks; None if hidden or absent."""
     row = conn.execute(
-        "SELECT id, project_id, kind, external_id, machine, folder, surface, title, "
-        "created_at FROM sessions WHERE id = ? AND hidden_at IS NULL",
-        (session_id,)).fetchone()
+        f"SELECT {_SESSION_COLUMNS}, project_id FROM sessions "
+        "WHERE id = ? AND hidden_at IS NULL", (session_id,)).fetchone()
     if row is None:
         return None
     session = dict(row)
@@ -769,6 +791,85 @@ def visible_project_ids(conn, project_ids):
     """Those of `project_ids` that exist and are not hidden."""
     found = {p["id"] for p in list_projects(conn)}
     return sorted(found & set(project_ids))
+
+
+# -- step C: sessions register themselves --------------------------------------
+# Every state change below is one UPDATE whose condition is the rule, because
+# events from one session arrive on several threads (and, after a queue flush,
+# out of order).
+
+def find_session(conn, external_id):
+    """A Claude Code session by its own id, hidden or not (a hidden one still
+    takes events), with the creator of its project, which is who the write
+    check asks about for a session in a project."""
+    return conn.execute(
+        "SELECT s.id, s.project_id, s.created_by_token_id, "
+        "p.created_by_token_id AS project_creator FROM sessions s "
+        "LEFT JOIN projects p ON p.id = s.project_id "
+        "WHERE s.kind = 'claude_code' AND s.external_id = ?", (external_id,)).fetchone()
+
+
+def find_project_by_identity(conn, identity):
+    return conn.execute("SELECT id, created_by_token_id FROM projects WHERE identity = ?",
+                        (identity,)).fetchone()
+
+
+def ensure_project(conn, identity, name, token_id):
+    """The project with this identity; made if there is none. Two first events
+    from two machines can race: the unique index lets one create it, and the
+    loser reads what the winner made."""
+    try:
+        return conn.execute(
+            "INSERT INTO projects (name, created_at, identity, created_by_token_id) "
+            "VALUES (?, ?, ?, ?)", (name, now(), identity, token_id)).lastrowid
+    except sqlite3.IntegrityError:
+        return find_project_by_identity(conn, identity)["id"]
+
+
+def ensure_session(conn, external_id, project_id, machine, folder, surface, title, token_id):
+    """The session for this id; made if there is none (same race as above)."""
+    try:
+        return conn.execute(
+            "INSERT INTO sessions (project_id, kind, external_id, machine, folder, surface, "
+            "title, created_at, created_by_token_id) "
+            "VALUES (?, 'claude_code', ?, ?, ?, ?, ?, ?, ?)",
+            (project_id, external_id, machine, folder, surface, title, now(), token_id)
+        ).lastrowid
+    except sqlite3.IntegrityError:
+        return find_session(conn, external_id)["id"]
+
+
+def touch_session(conn, session_id, at, surface, title):
+    """A lasting event happened at `at`: last_event_at only moves forward, and a
+    surface or title that was sent replaces the old one (None keeps it)."""
+    conn.execute(
+        "UPDATE sessions SET last_event_at = MAX(COALESCE(last_event_at, ''), ?), "
+        "surface = COALESCE(?, surface), title = COALESCE(?, title) WHERE id = ?",
+        (at, surface, title, session_id))
+
+
+def set_session_state(conn, session_id, state, at):
+    """Set the state unless a later event already did (`at` is the client's
+    time of the event, and a queue flush delivers old ones late)."""
+    return _claimed(conn.execute(
+        "UPDATE sessions SET state = ?, state_at = ? WHERE id = ? "
+        "AND (state_at IS NULL OR state_at <= ?)", (state, at, session_id, at)))
+
+
+def record_prompt(conn, session_id, at, prompt_line):
+    """Finn was here at `at`; the first prompt is kept once, never replaced, and
+    an empty one (a prompt with no text) doesn't count as the first."""
+    conn.execute(
+        "UPDATE sessions SET present_at = MAX(COALESCE(present_at, ''), ?), "
+        "first_prompt = COALESCE(first_prompt, ?) WHERE id = ?",
+        (at, prompt_line or None, session_id))
+
+
+def revive_project(conn, project_id):
+    """New activity brings a shelved or hidden project back. Its hidden
+    sessions stay hidden: nothing here touches a session's hidden_at."""
+    conn.execute("UPDATE projects SET shelved_at = NULL, hidden_at = NULL WHERE id = ?",
+                 (project_id,))
 
 
 # -- scratch notes (removed in step D) ----------------------------------------

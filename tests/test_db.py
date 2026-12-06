@@ -218,3 +218,43 @@ def test_a_task_cannot_depend_on_itself(world):
     conn, ids = world
     with pytest.raises(sqlite3.IntegrityError):
         db.insert(conn, "task_dependencies", task_id=ids["C"], depends_on_task_id=ids["C"])
+
+
+def test_migration_3_keeps_what_migration_2_left_and_adds_the_session_columns(db_path):
+    # source: docs/specs/plugin-skeleton-C.md "Schema (migration 3)" -- a deployed database at version 2 gains the columns, and its rows survive
+    conn = db.connect(db_path)
+    for number in (1, 2):
+        conn.executescript(f"BEGIN;\n{db.MIGRATIONS[number - 1]}\nPRAGMA user_version = {number};\nCOMMIT;")
+    project = db.insert(conn, "projects", name="Old", created_at=T)
+    db.insert(conn, "sessions", project_id=project, kind="chat", external_id="c", created_at=T)
+    conn.close()
+    assert db.migrate(db_path) == [3]
+    with closing(db.connect(db_path)) as conn:
+        (old,) = conn.execute("SELECT * FROM projects").fetchall()
+        (session,) = conn.execute("SELECT * FROM sessions").fetchall()
+    assert (old["name"], old["identity"], old["created_by_token_id"]) == ("Old", None, None)
+    assert [session[k] for k in ("state", "state_at", "last_event_at", "present_at",
+                                 "first_prompt", "created_by_token_id")] == [None] * 6
+
+
+def test_a_project_identity_is_unique_but_projects_without_one_are_not(db_path):
+    # source: docs/specs/plugin-skeleton-C.md "Schema (migration 3)" -- identity unique where not null, through a unique index
+    db.migrate(db_path)
+    with closing(db.connect(db_path)) as conn:
+        db.insert(conn, "projects", name="A", created_at=T, identity="git:h/a")
+        db.insert(conn, "projects", name="B", created_at=T)
+        db.insert(conn, "projects", name="C", created_at=T)
+        with pytest.raises(sqlite3.IntegrityError):
+            db.insert(conn, "projects", name="Again", created_at=T, identity="git:h/a")
+
+
+def test_a_session_state_outside_the_four_is_rejected(db_path):
+    # source: docs/specs/plugin-skeleton-C.md "Schema (migration 3)" -- state: null, or one of working, waiting, needs_permission, ended, by CHECK
+    db.migrate(db_path)
+    with closing(db.connect(db_path)) as conn:
+        for number, state in enumerate(("working", "waiting", "needs_permission", "ended", None)):
+            db.insert(conn, "sessions", kind="claude_code", external_id=f"s{number}",
+                      created_at=T, state=state)
+        with pytest.raises(sqlite3.IntegrityError):
+            db.insert(conn, "sessions", kind="claude_code", external_id="bad", created_at=T,
+                      state="idle")

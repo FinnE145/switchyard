@@ -78,16 +78,19 @@ def test_projects_list_hides_hidden_marks_shelved_and_sorts_by_name(dev_client, 
 
 
 def test_a_project_has_its_visible_sessions_newest_first(dev_client, auth_header, world):
-    # source: docs/specs/server-skeleton-B.md "Read API" -- /api/projects/{id}
+    # source: docs/specs/server-skeleton-B.md "Read API" -- /api/projects/{id}; docs/specs/plugin-skeleton-C.md "Reads" -- a session also carries state, times, first_prompt and activity (all empty for a session that sent no event)
     body = get(dev_client, auth_header, f"/api/projects/{world['zeta']}").json()
+    empty = {"state": None, "state_at": None, "last_event_at": None, "present_at": None,
+             "first_prompt": None, "activity": None}
     assert body["name"] == "Zeta" and body["shelved"] is False
     assert body["created_at"] == "2026-01-01T00:00:00Z"
     assert body["sessions"] == [
         {"id": world["new"], "kind": "claude_code", "external_id": "cc-new", "machine": "fe-pro",
          "folder": "~/switchyard", "surface": "desktop", "title": "New",
-         "created_at": "2026-03-01T00:00:00Z"},
+         "created_at": "2026-03-01T00:00:00Z", **empty},
         {"id": world["old"], "kind": "chat", "external_id": "https://c/1", "machine": None,
-         "folder": None, "surface": None, "title": "Old", "created_at": "2026-02-01T00:00:00Z"},
+         "folder": None, "surface": None, "title": "Old", "created_at": "2026-02-01T00:00:00Z",
+         **empty},
     ]
 
 

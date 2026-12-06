@@ -5,7 +5,8 @@ later is gated without anyone remembering to (a route dependency would not run
 for an unmatched path, and an unauthenticated caller would learn which paths
 exist). Nothing here runs SQL (db.py) or decides who someone is (auth.py) or
 creates an account (signup.py). Writes through the API: the account routes
-(finn only) and the scratch test notes (permission-checked by auth.allowed).
+(finn only), the scratch test notes and the plugin's session events
+(permission-checked by auth.allowed, in events.py for the events).
 """
 
 import logging
@@ -21,7 +22,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
-from server import account, auth, db, forms, mail, pages, signup
+from server import account, auth, db, events, forms, mail, pages, signup
 
 log = logging.getLogger("uvicorn.error")
 
@@ -130,6 +131,9 @@ def create_app(config=None, mail_transport=None):
         app.state.mailer = mailer
         app.state.origin = cfg.origin
         app.state.rp_id = urlparse(cfg.origin).hostname
+        # In memory only, by design (docs/specs/plugin-skeleton-C.md): what a
+        # session is doing right now is never written to the database.
+        app.state.activity = events.Activity()
         # Set last: until startup has finished the gate has no auth config and
         # refuses everything but /health.
         app.state.auth = auth.AuthConfig(secret, cfg.db_path, cfg.origin)
@@ -776,7 +780,11 @@ def create_app(config=None, mail_transport=None):
     def project(request: Request, project_id: int):
         with closing(db.connect(request.app.state.db_path)) as conn:
             found = db.get_project(conn, project_id)
-        return found if found is not None and readable(request, project_id) else _not_found()
+        if found is None or not readable(request, project_id):
+            return _not_found()
+        for item in found["sessions"]:
+            item["activity"] = request.app.state.activity.get(item["id"])
+        return found
 
     @app.get("/api/sessions/{session_id}")
     def session(request: Request, session_id: int):
@@ -784,7 +792,19 @@ def create_app(config=None, mail_transport=None):
             found = db.get_session(conn, session_id)
         if found is None or not readable(request, found["project_id"]):
             return _not_found()
+        found["activity"] = request.app.state.activity.get(found["id"])
         return found
+
+    @app.post("/api/events")
+    async def post_event(request: Request):
+        data = await forms.read_json(request)
+        event = events.parse(data, db.utcnow())
+        if event is None:
+            return JSONResponse({"error": "invalid request"}, status_code=422)
+        with conn_of(request) as conn:
+            outcome = events.apply(conn, request.state.principal, event,
+                                   request.app.state.activity)
+        return _forbidden() if outcome == "forbidden" else Response(status_code=204)
 
     def note_json(row):
         return {"id": row["id"], "body": row["body"], "project_id": row["project_id"],

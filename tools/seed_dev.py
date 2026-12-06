@@ -43,19 +43,24 @@ def _fill(conn):
     t = "2026-12-01T15:00:00Z"
     ins = lambda table, **v: db.insert(conn, table, **v)  # noqa: E731
 
-    main = ins("projects", name="Switchyard", created_at=t)
+    main = ins("projects", name="Switchyard", created_at=t,
+               identity="git:github.com/example-owner/switchyard")
     ins("projects", name="Shelved idea", created_at=t, shelved_at=t)
     ins("projects", name="Deleted from the shelf", created_at=t, hidden_at=t)
 
     s1 = ins("sessions", project_id=main, kind="claude_code", external_id="sample-1",
              machine="fe-pro", folder="~/switchyard", surface="desktop",
-             title="Step B implement", created_at="2026-12-01T16:00:00Z")
+             title="Step B implement", created_at="2026-12-01T16:00:00Z",
+             state="working", state_at="2026-12-01T16:30:00Z",
+             last_event_at="2026-12-01T16:30:00Z", present_at="2026-12-01T16:30:00Z",
+             first_prompt="/flow implement B")
     ins("sessions", project_id=main, kind="chat", external_id="https://claude.ai/chat/sample",
         title="Planning chat", created_at="2026-11-30T12:00:00Z")
     ins("sessions", project_id=main, kind="claude_code", external_id="sample-hidden",
         title="Hidden session", created_at=t, hidden_at=t)
     ins("sessions", kind="claude_code", external_id="sample-unmapped",
-        title="Not mapped to a project yet", created_at=t)
+        title="Not mapped to a project yet", created_at=t, state="needs_permission",
+        state_at=t, last_event_at=t)
 
     home = ins("tags", kind="place", name="home", standard=1, created_at=t)
     ins("tags", kind="place", name="makerspace", created_at=t)

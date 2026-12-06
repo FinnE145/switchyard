@@ -50,6 +50,9 @@ def test_the_sample_shows_what_the_read_api_hides_and_shows(tmp_path, db_path, s
         main = projects[1]["id"]
         sessions = client.get(f"/api/projects/{main}", headers=header).json()["sessions"]
         assert [s["title"] for s in sessions] == ["Step B implement", "Planning chat"]
+        # source: docs/specs/plugin-skeleton-C.md "Modules" -- the seed gives a few sessions a state
+        assert [s["state"] for s in sessions] == ["working", None]
+        assert sessions[0]["first_prompt"] == "/flow implement B"
         tasks = client.get(f"/api/sessions/{sessions[0]['id']}", headers=header).json()["tasks"]
         assert [t["name"] for t in tasks] == [
             "Initial questions", "Live checks", "Deploy", "Scrapped plan", "Done task"]
