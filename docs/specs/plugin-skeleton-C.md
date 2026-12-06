@@ -17,6 +17,21 @@ Design read for it: `docs/design.md` §4 (clients, where the bubble data comes f
 - **The roadmap's "HTTP hooks can send headers from environment variables"** is true (measured), but only for the session's own environment, which the desktop app doesn't take from a shell profile; it doesn't help a plugin.
 - **`httpx` is not used in C.** The hook script is stdlib only (`urllib`), so `uv` runs it without installing anything. `mcp` and `httpx` arrive with D's MCP server.
 
+## Where the implementation departed (2026-12-06)
+Each of these was a choice the spec left open or got wrong; the text below is already changed to match.
+- **A time with no zone is refused** (422): it can't be ordered against the others. A zoned time is converted to UTC and its fraction of a second dropped.
+- **An empty `prompt_line` never becomes `first_prompt`**: a prompt with no text must not block the first real one. Empty registration strings (`title`, `surface`, `machine`, `folder`) count as not sent, so an empty `title` can't erase a real one.
+- **The project in an event is an object** `{"identity", "name"}`, or null.
+- **Status handling in the queue** (the spec covered connection failure, 401/403, 5xx and "other 4xx"): a **3xx is kept and the flush stops**, like a connection failure, since it means the server URL is wrong and the events should survive fixing it. A **401 or 403 deletes that event and stops the flush**; **any other 4xx deletes it and carries on** with the rest.
+- **A redirect is never followed**: the token goes to the configured server only.
+- **Start-up lines for the statuses the table doesn't name** (any other 4xx or a 3xx) use the 5xx wording, `Switchyard server error (<status>).`: no failure is silent.
+- **The network limit is enforced from outside the request** (the run does its sending in a thread and gives up when the budget ends), because a DNS lookup ignores socket timeouts. SessionEnd's budget is 1 s (the 1.5 s hook limit leaves no room for more); SessionStart's is 3 s, the rest 5 s. The 2 s connect timeout and 5 s read timeout are as specified.
+- **A queue claim left behind by a killed sender returns after 60 s**, so being killed mid-send loses nothing. A queued event's age is the time it was queued (in its file name), not the file's modified time, which moves with each claim. A file in the queue folder that isn't ours ages out at once.
+- **A machine that is not set up queues nothing.** There is no server to send to, and the queue would only fill.
+- **The title fallback is the reader's**: C stores the first prompt in `first_prompt` and leaves `title` empty until Claude Code has a title; the sidebar (H) and bubbles (K) show `first_prompt` while `title` is null.
+- **`activity.background` is 0** until a `stop` reports a count.
+- **B's session read test changed**: a session now carries the new keys (all null for one that sent no event).
+
 ## Not in C
 - Tasks, actions, the MCP server, `await_response`, the Stop-hook pause rule and the rewake waiter: **D** (the waiter) and **J** (answer delivery).
 - Showing sessions, state or activity in a UI: the bubbles are **K**, the sidebar's sessions **H**. C serves them through the read API only (Finn, 2026-12-06).
