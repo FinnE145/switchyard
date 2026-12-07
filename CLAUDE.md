@@ -72,7 +72,7 @@ Commands below are for the fe-pro checkout (Linux). The laptop checkout's are in
 - **Dev port:** 45651 (production is 45650 on the same box; Finn keeps services on 456x0, with 456x1 for a second port).
 - If the dev port is occupied, it's usually another chat's server — **stop and ask me to free it** rather than picking another port or skipping the verification.
 - **Stray processes:** a session stops what it started (a dev server, anything in the background). Stop things by PID, never `pkill -f`: run through the shell tool, its pattern matches the tool's own shell and kills it (exit 144, no output).
-- **Test:** `.venv/bin/python -m pytest` (`-m` pins the venv interpreter rather than relying on a shim). About 6 seconds (547 tests, 2026-12-06). `/flow implement` runs it before handing off and `/flow verify` gates the finish-up on it. If a full run can outlast a tool call's 2-minute default, give the call a longer timeout or run it in the background: a run killed mid-way skips its teardown.
+- **Test:** `.venv/bin/python -m pytest` (`-m` pins the venv interpreter rather than relying on a shim). About 6 seconds (567 tests, 2026-12-07). `/flow implement` runs it before handing off and `/flow verify` gates the finish-up on it. If a full run can outlast a tool call's 2-minute default, give the call a longer timeout or run it in the background: a run killed mid-way skips its teardown.
 - **Coverage:** `.venv/bin/python -m pytest --cov=<module>`, one `--cov` per module touched.
 - Lint / format: none
 - **Deploy:** `deploy/deploy.sh` — Finn runs it on fe-pro as himself (`/srv/stacks/switchyard/repo/deploy/deploy.sh`) after a branch is merged to `main` and pushed. One-time server setup is `deploy/bootstrap.md`.

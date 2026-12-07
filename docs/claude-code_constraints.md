@@ -71,6 +71,20 @@ Measured on fe-pro as `agent` with the CLI 2.1.318, in a scratch folder, against
 - **SessionStart output:** `systemMessage` shows in the CLI as `SessionStart:startup says: <text>` above the first prompt, and `hookSpecificOutput.additionalContext` reaches the model. Not checked in the desktop app.
 - **The session's title is in its transcript** (`transcript_path`), not in any hook input: the app's title as `{"type": "custom-title", "customTitle": …}` (also `agent-name`), the CLI's generated one as `{"type": "ai-title", "aiTitle": …}`. Undocumented format.
 
+## Measured (step C's verify, 2026-12-06)
+
+Measured on fe-pro as `agent` with the Switchyard plugin installed from the checkout, against the dev server. The CLI was 2.1.318 and **updated itself to 2.1.337 partway through** (the queue and opt-out checks ran on 2.1.337).
+
+- **The hook's own run time** (`uv run --script event.py`, `uv` 0.13.10, the event POSTed to the dev server): about 30 ms warm, 60 ms for the first runs; a bare `python -c pass` is 6 ms.
+- **The `permission_prompt` Notification fires about 6 s after the permission prompt appears**, not when it appears; until then the session reads as `working`.
+- **Escape on a permission prompt interrupts the turn, and nothing fires** (2.1.337, logged for 75 s after): no Stop, PostToolUse, PostToolUseFailure, PermissionDenied, StopFailure or `idle_prompt` Notification. The session keeps `needs_permission` and its running tool until its next event (a prompt, or the end).
+- **`PermissionRequest` fires the moment the permission prompt appears** (2.1.337), about 6 s before the `permission_prompt` Notification.
+- **Approving a permission prompt fires no hook of its own** (2.1.337): the approved tool's PostToolUse is next, then the turn's Stop. **In auto mode, PermissionRequest doesn't fire** for a call auto mode approves (only PreToolUse and PostToolUse).
+- **The hook events 2.1.318 knows**, from its own warning: PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch, Notification, UserPromptSubmit, UserPromptExpansion, SessionStart, SessionEnd, Stop, StopFailure, SubagentStart, SubagentStop, PreCompact, PostCompact, PreModelSwitch, PostModelSwitch, PermissionRequest, PermissionDenied, Setup, TeammateIdle, TaskCreated, TaskCompleted, Elicitation, ElicitationResult, ConfigChange, WorktreeCreate, WorktreeRemove, InstructionsLoaded, CwdChanged, FileChanged, DirectoryAdded, MessageDisplay. **2.1.337 adds `Interrupt`** (it starts without a warning; 2.1.318 warns "Unknown hook event … was ignored" and carries on).
+- **`Interrupt` fires the moment a turn is interrupted** (2.1.337, the CLI, 2026-12-07): on Escape at a permission prompt and on Escape mid-reply, with no Stop after it. Its input carries the common fields plus `prompt_id`, `effort`, `source: "user"`, `reason: "stop"`, `via: "terminal"`. Not checked in the desktop app.
+- **A headless `claude -p` session gets no generated title** (no `ai-title` in its transcript); an interactive CLI session got one after its first turn.
+- **`systemMessage` from SessionStart shows in the CLI** as `SessionStart:startup says: <text>` (2.1.337 too).
+
 ## Documented, not yet measured (read in Anthropic's docs, 2026-11-26 to 2026-12-01)
 
 Gathered by the planning chat (`docs/Planning/origin-handoff.md` §11) and the spike. Move each to *Measured*, with its date, once checked.
