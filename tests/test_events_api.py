@@ -8,7 +8,7 @@ import pytest
 
 from server import account, db, events
 
-T0 = "2026-12-02T12:00:00Z"
+T0 = "2026-12-02T12:00:00.000Z"
 PROJECT = {"identity": "git:github.com/owner/repo", "name": "Repo"}
 SECRET_LABEL = "label-sentinel-4417"
 SECRET_LINE = "line-sentinel-9032"
@@ -65,6 +65,7 @@ def test_the_first_lasting_event_creates_the_session_and_project_with_the_creato
     assert (session["project_id"], session["kind"], session["machine"], session["folder"],
             session["surface"], session["title"], session["created_by_token_id"]) == (
         project["id"], "claude_code", "fe-pro", "/home/a/repo", "cli", "My session", token_id)
+    # The server stamps created_at itself, in whole seconds; event times carry milliseconds.
     assert session["created_at"] == "2026-12-02T12:00:00Z"
 
 
@@ -104,7 +105,7 @@ def test_an_existing_session_keeps_its_project_machine_and_folder(server, db_pat
     # source: docs/specs/plugin-skeleton-C.md "The server" Lasting events 3 -- an existing session keeps its project, machine and folder; later events update surface and title
     headers = token(db_path)
     send(server, lasting("session_start", title="First"), headers)
-    send(server, lasting("prompt", at="2026-12-02T12:01:00Z", machine="G14", folder="/elsewhere",
+    send(server, lasting("prompt", at="2026-12-02T12:01:00.000Z", machine="G14", folder="/elsewhere",
                          surface="claude-desktop", title="Second",
                          project={"identity": "git:github.com/o/other", "name": "Other"},
                          prompt_line="hi"), headers)
@@ -113,8 +114,22 @@ def test_an_existing_session_keeps_its_project_machine_and_folder(server, db_pat
         "fe-pro", "/home/a/repo", "claude-desktop", "Second")
     assert counts(db_path) == (1, 1)
     # An event without a title keeps the one the session has.
-    send(server, lasting("stop", at="2026-12-02T12:02:00Z", background=0), headers)
+    send(server, lasting("stop", at="2026-12-02T12:02:00.000Z", background=0), headers)
     assert session_row(db_path)["title"] == "Second"
+
+
+def test_an_empty_registration_string_counts_as_not_sent(server, db_path):
+    # source: docs/specs/plugin-skeleton-C.md "Where the implementation departed" -- empty registration strings (title, surface, machine, folder) count as not sent, so an empty title can't erase a real one
+    headers = token(db_path)
+    send(server, lasting("session_start", title="Real"), headers)
+    send(server, lasting("stop", at="2026-12-02T12:01:00.000Z", background=0, title="", surface=""),
+         headers)
+    row = session_row(db_path)
+    assert (row["title"], row["surface"]) == ("Real", "cli")
+    send(server, lasting("session_start", session="s2", machine="", folder="", surface="",
+                         title=""), headers)
+    row = session_row(db_path, "s2")
+    assert [row[k] for k in ("machine", "folder", "surface", "title")] == [None] * 4
 
 
 # -- permissions ----------------------------------------------------------------
@@ -230,6 +245,8 @@ def test_the_gate_refuses_an_event_without_a_token(server):
     ("stop", {"background": 0}, "waiting"),
     ("notification", {"notification_type": "permission_prompt"}, "needs_permission"),
     ("session_end", {}, "ended"),
+    ("permission", {}, "needs_permission"),
+    ("interrupt", {}, "waiting"),
 ])
 def test_each_lasting_event_sets_its_state(server, db_path, event, extra, state):
     # source: docs/specs/plugin-skeleton-C.md "The server" Lasting events 4 -- the state table
@@ -237,9 +254,9 @@ def test_each_lasting_event_sets_its_state(server, db_path, event, extra, state)
     # Start from a state the event must change (never the one it sets).
     send(server, lasting("session_start" if state != "waiting" else "prompt",
                          prompt_line="x"), headers)
-    send(server, lasting(event, at="2026-12-02T12:05:00Z", **extra), headers)
+    send(server, lasting(event, at="2026-12-02T12:05:00.000Z", **extra), headers)
     row = session_row(db_path)
-    assert (row["state"], row["state_at"]) == (state, "2026-12-02T12:05:00Z")
+    assert (row["state"], row["state_at"]) == (state, "2026-12-02T12:05:00.000Z")
 
 
 @pytest.mark.parametrize("kind", ["idle_prompt", "auth_success", "", None])
@@ -247,54 +264,66 @@ def test_any_other_notification_leaves_the_state(server, db_path, kind):
     # source: docs/specs/plugin-skeleton-C.md "The server" Lasting events 4 -- notification, other types: no change
     headers = token(db_path)
     send(server, lasting("prompt", prompt_line="x"), headers)
-    send(server, lasting("notification", at="2026-12-02T12:05:00Z", notification_type=kind),
+    send(server, lasting("notification", at="2026-12-02T12:05:00.000Z", notification_type=kind),
          headers)
     row = session_row(db_path)
     assert (row["state"], row["state_at"]) == ("working", T0)
-    assert row["last_event_at"] == "2026-12-02T12:05:00Z"
+    assert row["last_event_at"] == "2026-12-02T12:05:00.000Z"
 
 
 def test_an_older_stop_arriving_after_a_newer_prompt_leaves_working(server, db_path):
     # source: docs/specs/plugin-skeleton-C.md Tests "Order" -- an older stop arriving after a newer prompt leaves working
     headers = token(db_path)
-    send(server, lasting("session_start", at="2026-12-02T11:00:00Z"), headers)
-    send(server, lasting("prompt", at="2026-12-02T11:10:00Z", prompt_line="a"), headers)
-    send(server, lasting("stop", at="2026-12-02T11:05:00Z", background=0), headers)
+    send(server, lasting("session_start", at="2026-12-02T11:00:00.000Z"), headers)
+    send(server, lasting("prompt", at="2026-12-02T11:10:00.000Z", prompt_line="a"), headers)
+    send(server, lasting("stop", at="2026-12-02T11:05:00.000Z", background=0), headers)
     row = session_row(db_path)
-    assert (row["state"], row["state_at"]) == ("working", "2026-12-02T11:10:00Z")
+    assert (row["state"], row["state_at"]) == ("working", "2026-12-02T11:10:00.000Z")
     # last_event_at is the latest time of any lasting event, not the last one to arrive.
-    assert row["last_event_at"] == "2026-12-02T11:10:00Z"
+    assert row["last_event_at"] == "2026-12-02T11:10:00.000Z"
+
+
+def test_a_short_turns_events_order_by_the_millisecond(server, db_path):
+    # source: docs/specs/plugin-skeleton-C.md "The server" Lasting events 4 -- state applied only when the event's at >= state_at; times carry milliseconds, since a short turn's prompt and stop share a second and their async hooks arrive in either order
+    headers = token(db_path)
+    send(server, lasting("stop", at="2026-12-02T12:00:00.400Z", background=0), headers)
+    send(server, lasting("prompt", at="2026-12-02T12:00:00.100Z", prompt_line="x"), headers)
+    row = session_row(db_path)
+    assert (row["state"], row["state_at"]) == ("waiting", "2026-12-02T12:00:00.400Z")
+    # An event at the very same time still applies (>=, not >).
+    send(server, lasting("session_end", at="2026-12-02T12:00:00.400Z"), headers)
+    assert session_row(db_path)["state"] == "ended"
 
 
 def test_a_prompt_sets_presence_and_the_first_prompt_is_kept(server, db_path):
     # source: docs/specs/plugin-skeleton-C.md Tests "Order" -- first_prompt keeps the first line through later prompts; "The server" Lasting events 5
     headers = token(db_path)
-    send(server, lasting("session_start", at="2026-12-02T11:00:00Z"), headers)
-    send(server, lasting("prompt", at="2026-12-02T11:10:00Z", prompt_line="first words"), headers)
-    send(server, lasting("prompt", at="2026-12-02T11:20:00Z", prompt_line="second words"), headers)
+    send(server, lasting("session_start", at="2026-12-02T11:00:00.000Z"), headers)
+    send(server, lasting("prompt", at="2026-12-02T11:10:00.000Z", prompt_line="first words"), headers)
+    send(server, lasting("prompt", at="2026-12-02T11:20:00.000Z", prompt_line="second words"), headers)
     # A late-delivered older prompt moves neither presence nor the first prompt.
-    send(server, lasting("prompt", at="2026-12-02T11:15:00Z", prompt_line="third words"), headers)
+    send(server, lasting("prompt", at="2026-12-02T11:15:00.000Z", prompt_line="third words"), headers)
     row = session_row(db_path)
-    assert (row["present_at"], row["first_prompt"]) == ("2026-12-02T11:20:00Z", "first words")
+    assert (row["present_at"], row["first_prompt"]) == ("2026-12-02T11:20:00.000Z", "first words")
 
 
 def test_a_prompt_with_no_text_does_not_become_the_first_prompt(server, db_path):
     # source: characterization -- an empty prompt line (a prompt with no text) must not block the first real one
     headers = token(db_path)
-    send(server, lasting("prompt", at="2026-12-02T11:10:00Z", prompt_line=""), headers)
-    send(server, lasting("prompt", at="2026-12-02T11:20:00Z", prompt_line="real"), headers)
+    send(server, lasting("prompt", at="2026-12-02T11:10:00.000Z", prompt_line=""), headers)
+    send(server, lasting("prompt", at="2026-12-02T11:20:00.000Z", prompt_line="real"), headers)
     assert session_row(db_path)["first_prompt"] == "real"
 
 
 def test_a_wake_is_not_presence_and_sets_working(server, db_path):
     # source: docs/specs/plugin-skeleton-C.md Tests "A <task-notification> prompt is a wake, not presence" -- a wake leaves present_at unchanged and sets working
     headers = token(db_path)
-    send(server, lasting("prompt", at="2026-12-02T11:10:00Z", prompt_line="hi"), headers)
-    send(server, lasting("stop", at="2026-12-02T11:11:00Z", background=1), headers)
-    send(server, lasting("wake", at="2026-12-02T11:30:00Z"), headers)
+    send(server, lasting("prompt", at="2026-12-02T11:10:00.000Z", prompt_line="hi"), headers)
+    send(server, lasting("stop", at="2026-12-02T11:11:00.000Z", background=1), headers)
+    send(server, lasting("wake", at="2026-12-02T11:30:00.000Z"), headers)
     row = session_row(db_path)
     assert (row["state"], row["present_at"], row["first_prompt"]) == (
-        "working", "2026-12-02T11:10:00Z", "hi")
+        "working", "2026-12-02T11:10:00.000Z", "hi")
 
 
 def test_a_wake_before_any_prompt_leaves_presence_empty(server, db_path):
@@ -311,7 +340,7 @@ def put_away(server, db_path):
     """A registered session in a project that is both shelved and hidden, with
     the session itself hidden too."""
     headers = token(db_path)
-    send(server, lasting("session_start", at="2026-12-02T10:00:00Z"), headers)
+    send(server, lasting("session_start", at="2026-12-02T10:00:00.000Z"), headers)
     with closing(db.connect(db_path)) as conn:
         conn.execute("UPDATE projects SET shelved_at = '2026-12-02T11:00:00Z', "
                      "hidden_at = '2026-12-02T11:00:00Z'")
@@ -324,21 +353,21 @@ def put_away(server, db_path):
 def test_starting_activity_brings_a_project_back_but_not_its_hidden_session(
         server, db_path, put_away, event, extra):
     # source: docs/specs/plugin-skeleton-C.md Tests "Shelved and hidden" -- session_start unshelves a shelved project and brings back a hidden one; a hidden session stays hidden
-    send(server, lasting(event, at="2026-12-02T12:00:00Z", **extra), put_away)
+    send(server, lasting(event, at="2026-12-02T12:00:00.000Z", **extra), put_away)
     project = rows(db_path, "SELECT shelved_at, hidden_at FROM projects")[0]
     assert (project["shelved_at"], project["hidden_at"]) == (None, None)
     session = session_row(db_path)
     assert session["hidden_at"] == "2026-12-02T11:00:00Z"
-    assert session["last_event_at"] == "2026-12-02T12:00:00Z"  # the event was still applied
+    assert session["last_event_at"] == "2026-12-02T12:00:00.000Z"  # the event was still applied
 
 
 @pytest.mark.parametrize("event, extra", [
     ("stop", {"background": 0}), ("notification", {"notification_type": "idle_prompt"}),
-    ("session_end", {})])
+    ("session_end", {}), ("permission", {}), ("interrupt", {})])
 def test_stop_notification_and_session_end_leave_a_put_away_project_alone(
         server, db_path, put_away, event, extra):
     # source: docs/specs/plugin-skeleton-C.md Tests "Shelved and hidden" -- session_end does neither
-    send(server, lasting(event, at="2026-12-02T12:00:00Z", **extra), put_away)
+    send(server, lasting(event, at="2026-12-02T12:00:00.000Z", **extra), put_away)
     project = rows(db_path, "SELECT shelved_at, hidden_at FROM projects")[0]
     assert (project["shelved_at"], project["hidden_at"]) == (
         "2026-12-02T11:00:00Z", "2026-12-02T11:00:00Z")
@@ -347,7 +376,7 @@ def test_stop_notification_and_session_end_leave_a_put_away_project_alone(
 def test_a_new_session_in_a_hidden_project_registers_there_and_revives_it(
         server, db_path, put_away):
     # source: docs/specs/plugin-skeleton-C.md "Decided" 19 -- new activity in a hidden project brings the project back
-    send(server, lasting("session_start", session="s2", at="2026-12-02T12:00:00Z"), put_away)
+    send(server, lasting("session_start", session="s2", at="2026-12-02T12:00:00.000Z"), put_away)
     assert counts(db_path) == (2, 1)
     assert rows(db_path, "SELECT hidden_at FROM projects")[0]["hidden_at"] is None
     assert session_row(db_path, "s2")["hidden_at"] is None
@@ -382,7 +411,7 @@ def test_activity_is_served_and_cleared_but_never_stored(server, db_path, auth_h
     send(server, {"event": "tool_end", "session_id": "s1", "at": T0, "tool": "Read"}, headers)
     assert _activity(server, auth_header, sid)["tool"] is None
     assert _activity(server, auth_header, sid)["line"]["text"] == SECRET_LINE
-    send(server, lasting("session_end", at="2026-12-02T12:05:00Z"), headers)
+    send(server, lasting("session_end", at="2026-12-02T12:05:00.000Z"), headers)
     assert _activity(server, auth_header, sid) is None
 
 
@@ -395,29 +424,65 @@ def test_stop_sets_background_and_clears_the_tool_and_a_prompt_clears_the_line(
     send(server, {"event": "tool_start", "session_id": "s1", "at": T0, "tool": "Bash",
                   "label": "run it"}, headers)
     send(server, {"event": "line", "session_id": "s1", "at": T0, "text": "half way"}, headers)
-    send(server, lasting("stop", at="2026-12-02T12:01:00Z", background=3), headers)
+    send(server, lasting("stop", at="2026-12-02T12:01:00.000Z", background=3), headers)
     assert _activity(server, auth_header, sid) == {
         "tool": None, "line": {"text": "half way", "at": T0}, "background": 3}
     for event, extra in (("prompt", {"prompt_line": "x"}), ("wake", {})):
         send(server, {"event": "line", "session_id": "s1", "at": T0, "text": "again"}, headers)
-        send(server, lasting(event, at="2026-12-02T12:02:00Z", **extra), headers)
+        send(server, lasting(event, at="2026-12-02T12:02:00.000Z", **extra), headers)
         assert _activity(server, auth_header, sid)["line"] is None
 
+
+
+def test_an_interrupt_clears_the_tool_and_keeps_the_rest(server, db_path, auth_header):
+    # source: docs/specs/plugin-skeleton-C.md "The server" Activity events -- interrupt clears tool (the tool never finishes: no Stop follows Escape)
+    headers = token(db_path)
+    send(server, lasting("stop", background=2), headers)
+    sid = session_row(db_path)["id"]
+    send(server, {"event": "tool_start", "session_id": "s1", "at": T0, "tool": "Bash",
+                  "label": "make b.txt"}, headers)
+    send(server, {"event": "line", "session_id": "s1", "at": T0, "text": "so far"}, headers)
+    send(server, lasting("interrupt", at="2026-12-02T12:01:00.000Z"), headers)
+    assert _activity(server, auth_header, sid) == {
+        "tool": None, "line": {"text": "so far", "at": T0}, "background": 2}
+
+
+def test_a_tool_event_after_a_permission_prompt_means_working_again(server, db_path):
+    # source: docs/specs/plugin-skeleton-C.md "The server" Lasting events 4 -- a tool_start or tool_end on a session in needs_permission sets working, when its at >= state_at; from no other state
+    headers = token(db_path)
+    send(server, lasting("permission", at="2026-12-02T12:00:00.300Z"), headers)
+
+    def tool(name, at):
+        send(server, {"event": name, "session_id": "s1", "at": at, "tool": "Bash"}, headers)
+        row = session_row(db_path)
+        return row["state"], row["state_at"]
+    # The PreToolUse that came just before the prompt, arriving late, changes nothing.
+    assert tool("tool_start", "2026-12-02T12:00:00.100Z") == (
+        "needs_permission", "2026-12-02T12:00:00.300Z")
+    # The approved tool finishing does.
+    assert tool("tool_end", "2026-12-02T12:00:02.000Z") == ("working", "2026-12-02T12:00:02.000Z")
+    send(server, lasting("permission", at="2026-12-02T12:00:03.000Z"), headers)
+    assert tool("tool_start", "2026-12-02T12:00:03.000Z") == ("working", "2026-12-02T12:00:03.000Z")
+    # A late tool event after the turn stopped leaves it stopped.
+    send(server, lasting("stop", at="2026-12-02T12:00:05.000Z", background=0), headers)
+    assert tool("tool_end", "2026-12-02T12:00:06.000Z") == ("waiting", "2026-12-02T12:00:05.000Z")
+    # last_event_at is still only the lasting events'.
+    assert session_row(db_path)["last_event_at"] == "2026-12-02T12:00:05.000Z"
 
 def test_the_project_read_lists_state_and_activity_for_each_session(
         server, db_path, auth_header):
     # source: docs/specs/plugin-skeleton-C.md "Reads" -- GET /api/projects/{id} sessions add state, state_at, last_event_at, present_at, first_prompt and activity
     headers = token(db_path)
-    send(server, lasting("prompt", at="2026-12-02T11:00:00Z", prompt_line="hello"), headers)
-    send(server, lasting("session_start", session="s2", at="2026-12-02T11:30:00Z"), headers)
+    send(server, lasting("prompt", at="2026-12-02T11:00:00.000Z", prompt_line="hello"), headers)
+    send(server, lasting("session_start", session="s2", at="2026-12-02T11:30:00.000Z"), headers)
     send(server, {"event": "line", "session_id": "s1", "at": T0, "text": "typing"}, headers)
     project_id = rows(db_path, "SELECT id FROM projects")[0]["id"]
     body = server.get(f"/api/projects/{project_id}", headers=auth_header).json()
     by_id = {s["external_id"]: s for s in body["sessions"]}
     assert {k: by_id["s1"][k] for k in ("state", "state_at", "last_event_at", "present_at",
                                         "first_prompt")} == {
-        "state": "working", "state_at": "2026-12-02T11:00:00Z",
-        "last_event_at": "2026-12-02T11:00:00Z", "present_at": "2026-12-02T11:00:00Z",
+        "state": "working", "state_at": "2026-12-02T11:00:00.000Z",
+        "last_event_at": "2026-12-02T11:00:00.000Z", "present_at": "2026-12-02T11:00:00.000Z",
         "first_prompt": "hello"}
     assert by_id["s1"]["activity"] == {"tool": None, "line": {"text": "typing", "at": T0},
                                        "background": 0}
@@ -524,21 +589,37 @@ def test_fields_at_exactly_their_limits_are_accepted(server, db_path):
                          "label": "l" * 200}, headers).status_code == 204
 
 
+def test_the_limits_the_spec_leaves_open_hold_at_their_edge(server, db_path):
+    # source: characterization -- tool 200, notification type 100, background 0 to 100,000: at the limit accepted, one past refused
+    headers = token(db_path)
+    send(server, lasting("session_start"), headers)
+    edges = [({"event": "tool_end", "session_id": "s1", "at": T0}, "tool", "t" * 200, "t" * 201),
+             (lasting("notification"), "notification_type", "n" * 100, "n" * 101),
+             (lasting("stop"), "background", 100_000, 100_001)]
+    for body, key, at_limit, past in edges:
+        assert send(server, {**body, key: at_limit}, headers).status_code == 204, key
+        assert send(server, {**body, key: past}, headers).status_code == 422, key
+
+
 def test_a_future_time_is_clamped_to_now_and_a_zoned_time_is_converted(
         server, db_path, clock):
     # source: docs/specs/plugin-skeleton-C.md "POST /api/events" -- a time more than 5 minutes ahead of the server's clock is clamped to now
     headers = token(db_path)
-    send(server, lasting("session_start", at="2026-12-02T14:00:00Z"), headers)
-    assert session_row(db_path)["state_at"] == "2026-12-02T12:00:00Z"
-    send(server, lasting("prompt", at="2026-12-02T12:05:01Z", prompt_line="x"), headers)
-    assert session_row(db_path)["state_at"] == "2026-12-02T12:00:00Z"
+    send(server, lasting("session_start", at="2026-12-02T14:00:00.000Z"), headers)
+    assert session_row(db_path)["state_at"] == "2026-12-02T12:00:00.000Z"
+    send(server, lasting("prompt", at="2026-12-02T12:05:01.000Z", prompt_line="x"), headers)
+    assert session_row(db_path)["state_at"] == "2026-12-02T12:00:00.000Z"
     # Exactly five minutes ahead is not clamped; a zone offset is converted to
     # UTC and the fraction of a second dropped.
-    send(server, lasting("prompt", at="2026-12-02T12:05:00Z", prompt_line="x"), headers)
-    assert session_row(db_path)["state_at"] == "2026-12-02T12:05:00Z"
+    send(server, lasting("prompt", at="2026-12-02T12:05:00.000Z", prompt_line="x"), headers)
+    assert session_row(db_path)["state_at"] == "2026-12-02T12:05:00.000Z"
 
 
-def test_a_zoned_time_is_converted_to_utc_whole_seconds(server, db_path):
-    # source: docs/specs/plugin-skeleton-C.md "POST /api/events" -- `at` must be an ISO timestamp (the API's times are UTC whole seconds)
-    send(server, lasting("session_start", at="2026-12-02T07:59:30.750-04:00"), token(db_path))
-    assert session_row(db_path)["state_at"] == "2026-12-02T11:59:30Z"
+def test_a_time_is_kept_in_utc_to_the_millisecond(server, db_path):
+    # source: docs/specs/plugin-skeleton-C.md "POST /api/events" -- `at` must be an ISO timestamp; event times are UTC to the millisecond, always three digits
+    headers = token(db_path)
+    send(server, lasting("session_start", at="2026-12-02T07:59:30.750999-04:00"), headers)
+    assert session_row(db_path)["state_at"] == "2026-12-02T11:59:30.750Z"
+    # Whole seconds still arrive as three digits, so the stored times order as strings.
+    send(server, lasting("stop", at="2026-12-02T11:59:31Z", background=0), headers)
+    assert session_row(db_path)["state_at"] == "2026-12-02T11:59:31.000Z"

@@ -168,9 +168,16 @@ def test_a_post_tool_event_carries_only_the_tools_name(env):
     # source: docs/specs/plugin-skeleton-C.md "What each event carries" -- tool_end: tool
     built = build("PostToolUse", {"tool_name": "Read", "tool_input": {"file_path": "/a"},
                                   "tool_response": {"x": "y"}}, env)
-    assert built == {"session_id": "abc-1", "event": "tool_end", "at": "2026-12-06T22:00:00Z",
+    assert built == {"session_id": "abc-1", "event": "tool_end", "at": "2026-12-06T22:00:00.000Z",
                      "tool": "Read"}
 
+
+
+def test_an_events_time_is_utc_to_the_millisecond():
+    # source: docs/specs/plugin-skeleton-C.md "What each event carries" -- at: the machine's UTC time when the hook ran, to the millisecond (three digits, the fraction cut, not rounded)
+    moment = event.datetime(2026, 12, 6, 22, 0, 5, 123999, tzinfo=event.timezone.utc)
+    assert event.stamp(moment) == "2026-12-06T22:00:05.123Z"
+    assert event.stamp(moment.replace(microsecond=7000)) == "2026-12-06T22:00:05.007Z"
 
 def test_an_activity_event_carries_no_registration_fields(env):
     # source: docs/specs/plugin-skeleton-C.md "What each event carries" -- only lasting events carry the registration fields
@@ -232,11 +239,25 @@ def test_every_lasting_event_carries_the_registration_fields(env, tmp_path):
     # source: docs/specs/plugin-skeleton-C.md "What each event carries" -- every lasting event also carries machine, surface, folder, project
     plain = str(tmp_path)
     for hook, data in (("SessionStart", {}), ("UserPromptSubmit", {"prompt": "x"}), ("Stop", {}),
-                       ("Notification", {"notification_type": "idle_prompt"}), ("SessionEnd", {})):
+                       ("Notification", {"notification_type": "idle_prompt"}), ("SessionEnd", {}),
+                       ("PermissionRequest", {}), ("Interrupt", {})):
         built = build(hook, data, env, cwd=plain)
         assert (built["machine"], built["surface"], built["folder"]) == ("G14", "cli", plain)
         assert "project" in built
 
+
+
+def test_a_permission_request_and_an_interrupt_carry_nothing_of_their_own(env):
+    # source: docs/specs/plugin-skeleton-C.md "What each event carries" -- permission and interrupt: nothing beyond the common and registration fields (no tool_input from PermissionRequest)
+    common = {"session_id", "event", "at", "machine", "surface", "folder", "project"}
+    secret = "SECRET-IN-PERMISSION-91"
+    permission = build("PermissionRequest", {"tool_name": "Bash", "tool_input": {
+        "command": secret, "description": secret}, "permission_suggestions": [secret]}, env)
+    interrupt = build("Interrupt", {"source": "user", "reason": "stop", "via": "terminal",
+                                    "prompt_id": secret}, env)
+    assert (permission["event"], set(permission)) == ("permission", common)
+    assert (interrupt["event"], set(interrupt)) == ("interrupt", common)
+    assert secret not in json.dumps([permission, interrupt])
 
 def test_the_surface_is_the_entrypoint_as_it_is(env):
     # source: docs/specs/plugin-skeleton-C.md "What each event carries" -- surface (CLAUDE_CODE_ENTRYPOINT as is)
@@ -388,7 +409,9 @@ def test_a_title_is_cut_and_only_four_events_carry_one(env, tmp_path):
 ALL_HOOKS = [("SessionStart", {}), ("UserPromptSubmit", {"prompt": "x"}), ("Stop", {}),
              ("Notification", {"notification_type": "idle_prompt"}), ("SessionEnd", {}),
              ("PreToolUse", {"tool_name": "Read", "tool_input": {}}),
-             ("PostToolUse", {"tool_name": "Read"}), ("MessageDisplay", {"delta": "hi"})]
+             ("PostToolUse", {"tool_name": "Read"}), ("MessageDisplay", {"delta": "hi"}),
+             ("PermissionRequest", {"tool_name": "Bash", "tool_input": {"command": "x"}}),
+             ("Interrupt", {"source": "user"})]
 
 
 def _run(hook, data, env):
@@ -531,6 +554,19 @@ def test_a_lasting_event_that_cannot_be_sent_stays_queued_and_goes_with_the_next
     _run("UserPromptSubmit", {"prompt": "hello"}, env)
     assert [e["event"] for e in post.sent] == ["session_start", "prompt"]  # oldest first
     assert queued(queue) == []
+
+
+@pytest.mark.parametrize("hook, data", [
+    ("SessionStart", {}), ("UserPromptSubmit", {"prompt": "hi"}),
+    ("UserPromptSubmit", {"prompt": "<task-notification>done"}), ("Stop", {}),
+    ("Notification", {"notification_type": "idle_prompt"}), ("SessionEnd", {"reason": "exit"}),
+    ("PermissionRequest", {"tool_name": "Bash"}), ("Interrupt", {"source": "user"})])
+def test_every_lasting_event_stays_queued_when_it_cannot_be_sent(env, post, queue, hook, data):
+    # source: docs/specs/plugin-skeleton-C.md "Sending, the queue and failures" -- lasting events (session_start, prompt, wake, stop, notification, session_end) are written to the queue first; connection failure keeps them queued
+    post.answers = [event.UNREACHABLE]
+    _run(hook, data, env)
+    (name,) = queued(queue)
+    assert name.endswith(".json")
 
 
 @pytest.mark.parametrize("hook, data", [
@@ -711,7 +747,7 @@ def test_the_budgets_follow_the_spec(env, post, monkeypatch):
     monkeypatch.setattr(event, "within", spy)
     for hook, data in ALL_HOOKS:
         _run(hook, data, env)
-    assert seen[3.0] == 1 and seen[5.0] == 6 and seen[1.0] == 1
+    assert seen[3.0] == 1 and seen[5.0] == 8 and seen[1.0] == 1
 
 
 # -- the request itself ----------------------------------------------------------
@@ -778,10 +814,18 @@ def test_a_redirect_is_returned_not_followed_and_a_dead_host_is_unreachable(conn
 
 # -- the plugin's files ----------------------------------------------------------
 
-#: The hook events Claude Code 2.1.318 knows (an unknown name stops an
-#: interactive start with a warning, docs/claude-code_constraints.md).
-KNOWN_EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification",
-                "Stop", "SessionEnd", "MessageDisplay"}
+#: The hook events Claude Code 2.1.318 knows, from its own warning (an unknown
+#: name stops an interactive start with one, docs/claude-code_constraints.md).
+KNOWN_2_1_318 = {
+    "PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "Notification",
+    "UserPromptSubmit", "UserPromptExpansion", "SessionStart", "SessionEnd", "Stop",
+    "StopFailure", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact",
+    "PreModelSwitch", "PostModelSwitch", "PermissionRequest", "PermissionDenied", "Setup",
+    "TeammateIdle", "TaskCreated", "TaskCompleted", "Elicitation", "ElicitationResult",
+    "ConfigChange", "WorktreeCreate", "WorktreeRemove", "InstructionsLoaded", "CwdChanged",
+    "FileChanged", "DirectoryAdded", "MessageDisplay"}
+#: 2.1.337 added Interrupt; the plugin needs it, so 2.1.337 is the oldest it fully supports.
+KNOWN_2_1_337 = KNOWN_2_1_318 | {"Interrupt"}
 
 
 def _hooks():
@@ -790,9 +834,11 @@ def _hooks():
 
 def test_every_hook_event_is_one_claude_code_knows_and_each_runs_the_script(
         ):
-    # source: docs/specs/plugin-skeleton-C.md Tests "hooks.json" -- every event name is in the 2.1.318-known list
+    # source: docs/specs/plugin-skeleton-C.md Tests "hooks.json" -- every event name is one Claude Code 2.1.337 knows, and all but Interrupt one 2.1.318 knows
     hooks = _hooks()
-    assert set(hooks) == KNOWN_EVENTS == set(event.HOOKS)
+    assert set(hooks) == set(event.HOOKS)
+    assert set(hooks) <= KNOWN_2_1_337 and set(hooks) - {"Interrupt"} <= KNOWN_2_1_318
+    assert {"PermissionRequest", "Interrupt"} <= set(hooks)
     for name, groups in hooks.items():
         (group,) = groups
         (hook,) = group["hooks"]
@@ -802,10 +848,9 @@ def test_every_hook_event_is_one_claude_code_knows_and_each_runs_the_script(
 
 
 def test_the_per_tool_and_per_line_hooks_are_async_and_start_is_short():
-    # source: docs/specs/plugin-skeleton-C.md Tests "hooks.json" -- every per-tool and MessageDisplay hook is async: true; SessionStart's timeout is at most 5 s
+    # source: docs/specs/plugin-skeleton-C.md Tests "hooks.json" -- every hook but SessionStart and SessionEnd is async: true; SessionStart's timeout is at most 5 s
     hooks = _hooks()
-    for name in ("PreToolUse", "PostToolUse", "MessageDisplay", "UserPromptSubmit", "Stop",
-                 "Notification"):
+    for name in set(hooks) - {"SessionStart", "SessionEnd"}:
         assert hooks[name][0]["hooks"][0]["async"] is True, name
     start = hooks["SessionStart"][0]["hooks"][0]
     assert "async" not in start and 0 < start["timeout"] <= 5

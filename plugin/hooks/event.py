@@ -31,9 +31,14 @@ HOOKS = {
     "SessionStart": "session_start", "UserPromptSubmit": "prompt", "Stop": "stop",
     "Notification": "notification", "SessionEnd": "session_end",
     "PreToolUse": "tool_start", "PostToolUse": "tool_end", "MessageDisplay": "line",
+    # PermissionRequest fires when the prompt appears, about 6 s before the
+    # Notification does; Interrupt is the only hook that fires when Finn presses
+    # Escape (no Stop follows). Interrupt is new in Claude Code 2.1.337.
+    "PermissionRequest": "permission", "Interrupt": "interrupt",
 }
 #: Sent through the queue; everything else is sent once and dropped.
-LASTING = frozenset({"session_start", "prompt", "wake", "stop", "notification", "session_end"})
+LASTING = frozenset({"session_start", "prompt", "wake", "stop", "notification", "session_end",
+                     "permission", "interrupt"})
 
 #: Commands sent as `command` (matched against the whole command). The server
 #: holds the same list and drops anything else; a test keeps them identical.
@@ -76,7 +81,9 @@ def utcnow():
 
 
 def stamp(moment):
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+    """UTC to the millisecond: a short turn's prompt and stop fall in one
+    second, and their async hooks reach the server in either order."""
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (moment.microsecond // 1000)
 
 
 def cut(text, limit):

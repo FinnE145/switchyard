@@ -19,7 +19,7 @@ Design read for it: `docs/design.md` §4 (clients, where the bubble data comes f
 
 ## Where the implementation departed (2026-12-06)
 Each of these was a choice the spec left open or got wrong; the text below is already changed to match.
-- **A time with no zone is refused** (422): it can't be ordered against the others. A zoned time is converted to UTC and its fraction of a second dropped.
+- **A time with no zone is refused** (422): it can't be ordered against the others. A zoned time is converted to UTC and kept to the millisecond (Verify, below).
 - **An empty `prompt_line` never becomes `first_prompt`**: a prompt with no text must not block the first real one. Empty registration strings (`title`, `surface`, `machine`, `folder`) count as not sent, so an empty `title` can't erase a real one.
 - **The project in an event is an object** `{"identity", "name"}`, or null.
 - **Status handling in the queue** (the spec covered connection failure, 401/403, 5xx and "other 4xx"): a **3xx is kept and the flush stops**, like a connection failure, since it means the server URL is wrong and the events should survive fixing it. A **401 or 403 deletes that event and stops the flush**; **any other 4xx deletes it and carries on** with the rest.
@@ -31,6 +31,8 @@ Each of these was a choice the spec left open or got wrong; the text below is al
 - **The title fallback is the reader's**: C stores the first prompt in `first_prompt` and leaves `title` empty until Claude Code has a title; the sidebar (H) and bubbles (K) show `first_prompt` while `title` is null.
 - **`activity.background` is 0** until a `stop` reports a count.
 - **B's session read test changed**: a session now carries the new keys (all null for one that sent no event).
+- **Event times carry milliseconds** (Finn, Verify, 2026-12-07): `at`, and so `state_at`, `last_event_at`, `present_at` and the activity times, are UTC to the millisecond, always three digits (`2026-12-02T12:00:00.123Z`), so they order as strings. Whole seconds let a short turn's prompt and stop share a second, and their async hooks arrive in either order; a tie goes to the later arrival. The times the server stamps itself (`created_at` and the rest) stay whole seconds.
+- **Two more hooks, `PermissionRequest` and `Interrupt`** (Finn, Verify, 2026-12-07; measured in `docs/claude-code_constraints.md`). Escape fires no Stop, so an interrupted session kept `needs_permission` or `working` and its tool until its next event; `Interrupt` (new in Claude Code 2.1.337) now sets `waiting` and clears the tool. `PermissionRequest` fires when the prompt appears, about 6 s before the `permission_prompt` Notification, and doesn't fire when auto mode decides. Approving a prompt fires no hook either, so **a `tool_start` or `tool_end` on a session in `needs_permission` sets it back to `working`**.
 
 ## Not in C
 - Tasks, actions, the MCP server, `await_response`, the Stop-hook pause rule and the rewake waiter: **D** (the waiter) and **J** (answer delivery).
@@ -74,7 +76,7 @@ Each of these was a choice the spec left open or got wrong; the text below is al
 - Finn sets the token through the `/plugin` configure dialog in Claude Code, or `claude plugin configure switchyard@switchyard --values-stdin` reading from a file, so it never sits on a command line or in shell history.
 
 ### Hooks
-Only events Claude Code 2.1.318 knows (an unknown name stops an interactive start with a warning). Each runs `uv run --script "${CLAUDE_PLUGIN_ROOT}/hooks/event.py" <event>`; the command must work under Git Bash on Windows as well as bash and zsh.
+Only events Claude Code knows: all but `Interrupt` are known to 2.1.318, and `Interrupt` from 2.1.337, so 2.1.337 is the oldest the plugin fully supports (an older one shows a settings warning at start, ignores that hook and carries on). Each runs `uv run --script "${CLAUDE_PLUGIN_ROOT}/hooks/event.py" <event>`; the command must work under Git Bash on Windows as well as bash and zsh.
 
 | event | mode | sends |
 |---|---|---|
@@ -85,18 +87,21 @@ Only events Claude Code 2.1.318 knows (an unknown name stops an interactive star
 | `SessionEnd` | synchronous, the default 1.5 s | `session_end` (lasting) |
 | `PreToolUse`, `PostToolUse` | async | `tool_start`, `tool_end` (activity) |
 | `MessageDisplay` | async | `line` (activity) |
+| `PermissionRequest` | async | `permission` (lasting) |
+| `Interrupt` | async | `interrupt` (lasting) |
 
 **Hooks never slow a session** (CLAUDE.md Hard rules): every per-tool and per-line hook is `async: true`. The two synchronous ones fail open: the script gives up on the network within its budget, queues the event, and exits 0. SessionEnd writes the event to the queue before it tries to send, so being killed at 1.5 s loses nothing.
 
 ### What each event carries
 The script builds each event from the hook's input and sends only these fields. **Nothing else from the input leaves the machine**: no `tool_input` beyond the label, no `tool_response`, no prompt text beyond the first line below, no notification message, no `last_assistant_message`.
-- **Every event:** `session_id` (Claude Code's), `event`, `at` (the machine's UTC time when the hook ran).
+- **Every event:** `session_id` (Claude Code's), `event`, `at` (the machine's UTC time when the hook ran, to the millisecond).
 - **Every lasting event also carries the registration fields**, so a session registers from whichever event reaches the server first: `machine`, `surface` (`CLAUDE_CODE_ENTRYPOINT` as is: `cli`, `claude-desktop`, `sdk-cli`, …), `folder` (the input's `cwd`), `project` (below, or null), and `title` when one is found (below).
 - `session_start`: `source` (`startup`, `resume`, `clear`, `compact`).
 - `prompt` (a `UserPromptSubmit` whose prompt doesn't start with `<task-notification>`): `prompt_line`, the first non-empty line of the prompt cut to 200 characters. **`wake`** is the same hook when the prompt does start with `<task-notification>` (a rewake or a finished background command, step A): it carries nothing more, and is not presence.
 - `stop`: `background` (how many of the input's `background_tasks` have `status: "running"`).
 - `notification`: `notification_type` only.
 - `session_end`: `reason`.
+- `permission`, `interrupt`: nothing more (nothing from `PermissionRequest`'s `tool_input`).
 - `tool_start`: `tool` (the tool's name), `label`, and `command` only when it matches the whitelist. `tool_end`: `tool`.
 - `line`: `text`, the last non-empty line of `delta`, cut to 300 characters.
 
@@ -122,7 +127,7 @@ On `session_start`, `prompt`, `wake` and `stop` the script reads the last 256 KB
 
 ### Sending, the queue and failures
 - **Requests:** `POST <server_url>/api/events` with the token as `Authorization: Bearer`, JSON, a 2 s connect timeout, 5 s overall (3 s in SessionStart).
-- **Lasting events** (`session_start`, `prompt`, `wake`, `stop`, `notification`, `session_end`) are written to the queue first: one file per event, written whole and then renamed into place, in a `switchyard-queue` folder under the user's Claude config directory (`~/.claude/`). The script then sends the queue oldest first, deleting each file once the server has taken it. A sender claims a file by renaming it before sending, so two hooks running at once never send the same event twice. It stops at the first failure.
+- **Lasting events** (`session_start`, `prompt`, `wake`, `stop`, `notification`, `session_end`, `permission`, `interrupt`) are written to the queue first: one file per event, written whole and then renamed into place, in a `switchyard-queue` folder under the user's Claude config directory (`~/.claude/`). The script then sends the queue oldest first, deleting each file once the server has taken it. A sender claims a file by renaming it before sending, so two hooks running at once never send the same event twice. It stops at the first failure.
 - **What happens to a failed send:**
   - Connection failure, timeout or 5xx: the event stays queued.
   - 401 or 403: the event is deleted, since it would never succeed. The next session start says why.
@@ -164,9 +169,9 @@ If `uv` is missing, the hook command fails, and Claude Code shows its own hook e
 One endpoint for every event, behind the existing gate (a bearer request, so the origin check doesn't apply). The body is read with `forms.read_json`'s 64 KB bound. 204 on success, also when an event is ignored on purpose (below). Invalid → 422 `{"error": "invalid request"}`, and nothing is written.
 
 **Validation:**
-- `event` must be one of the nine names.
+- `event` must be one of the eleven names.
 - `session_id` must be 1–100 characters of `[A-Za-z0-9-]`.
-- `at` must be an ISO timestamp. A time more than 5 minutes ahead of the server's clock is clamped to now.
+- `at` must be an ISO timestamp with a zone, kept in UTC to the millisecond (`…T12:00:00.123Z`, always three digits). A time more than 5 minutes ahead of the server's clock is clamped to now.
 - Each text field is a string within its limit: label, title and prompt line 200; line 300; folder 1,024; identity 512; name 200; machine and surface 100.
 - `command` that doesn't `fullmatch` the server's copy of the whitelist is **dropped, not stored and not echoed**. The event itself still succeeds. The server's list and the plugin's must be identical (a test checks it).
 
@@ -192,11 +197,15 @@ One endpoint for every event, behind the existing gate (a bearer request, so the
    | `notification`, type `permission_prompt` | `needs_permission` |
    | `notification`, other types | no change |
    | `session_end` | `ended` |
+   | `permission` | `needs_permission` |
+   | `interrupt` | `waiting` |
+
+   A `tool_start` or `tool_end` on a session in `needs_permission` sets `working` (same `at` ≥ `state_at` rule): approving a prompt fires no hook, and the tool's own events are the first sign of it. From no other state, so a late tool event after a `stop` changes nothing. These are activity events and never queued: one lost while the server is down is corrected by the turn's `stop`.
 
 5. `prompt` also sets `present_at` (if later than what's there) and, when `first_prompt` is null, `first_prompt` = `prompt_line`. `last_event_at` takes the latest time of any lasting event.
 6. **Shelved and hidden projects:**
    - `session_start`, `prompt` and `wake` clear the project's `shelved_at` and `hidden_at`.
-   - `stop`, `notification` and `session_end` don't, so an old session closing doesn't bring back a project Finn put away.
+   - `stop`, `notification`, `session_end`, `permission` and `interrupt` don't, so an old session closing doesn't bring back a project Finn put away.
    - The project's hidden sessions stay hidden. A hidden session never comes back by itself.
 
 **Activity events** (`tool_start`, `tool_end`, `line`):
@@ -208,6 +217,7 @@ One endpoint for every event, behind the existing gate (a bearer request, so the
   - `line` sets `line` = {text, at}.
 - **The lasting events clear parts of it:**
   - `stop` sets `background` to its count and clears `tool`.
+  - `interrupt` clears `tool`.
   - `prompt` and `wake` clear `line`.
   - `session_end` removes the session's entry.
 - The single uvicorn worker (CLAUDE.md Hard rules) is what makes one in-memory map correct.
@@ -226,6 +236,7 @@ B's `GET /api/projects/{id}` sessions and `GET /api/sessions/{id}` add `state`, 
 - **On dev:** each machine's plugin is installed from its local checkout of the branch and pointed at the dev server with the dev secret. Open a session in the CLI and in the desktop app on fe-pro, and in the app on the G14 and the Mac. Each appears in `GET /api/projects/{id}` with the right machine, surface, project (the Switchyard checkouts on fe-pro and the G14 share one) and title. Its state follows prompt → `working` → `waiting`. A permission prompt shows as `needs_permission`. `activity` shows the running tool and live text. Stopping the dev server mid-session queues lasting events, which arrive on restart. An opted-out scratch repo sends nothing and shows its line. A wrong token shows its line.
 - **Also on dev:** the `uv run` hook's own run time is measured once on each machine and written into the constraints doc. If one run takes longer than about 300 ms on any machine, stop and ask: `MessageDisplay` runs it once per line.
 - **The desktop app's display of `systemMessage`** is checked (only the CLI's is measured), and written into the constraints doc.
+- **`Interrupt` and `PermissionRequest` in the desktop app** (only the CLI's are measured): Escape on a permission prompt leaves the session `waiting`, and a prompt shows `needs_permission` at once.
 - **After the merge and Finn's deploy:** Finn makes three machine tokens (*everything: write*), and each machine is switched to the GitHub marketplace and production.
 
 ## Tests
@@ -238,7 +249,7 @@ B's `GET /api/projects/{id}` sessions and `GET /api/sessions/{id}` add `state`, 
 - **Project identity:** the scp and https forms of one remote give the same identity; no `origin` gives `local:<machine>:<path>`; outside git gives no project.
 - **Title:** the last `custom-title` wins over an `ai-title`; a later entry wins over an earlier one; an unreadable transcript sends no title and the server keeps the old one.
 - **Start-up lines:** each failure row of the table gives its own text, and success prints nothing.
-- **hooks.json:** every event name is in the 2.1.318-known list; every per-tool and `MessageDisplay` hook is `async: true`; SessionStart's timeout is at most 5 s.
+- **hooks.json:** every event name is known to 2.1.337, and all but `Interrupt` to 2.1.318; every per-tool and `MessageDisplay` hook is `async: true`; SessionStart's timeout is at most 5 s.
 - **Registration:** the first lasting event creates the session and its project with the creator token; a second machine's event with the same identity reuses the project; an activity event for an unknown session creates nothing.
 - **Permissions:** a token with only the "own" area gets 403 on a project another token created, and nothing is written; *everything: write* succeeds; a token with no write anywhere can't create a project.
 - **Order:** an older `stop` arriving after a newer `prompt` leaves `working`; `first_prompt` keeps the first line through later prompts.

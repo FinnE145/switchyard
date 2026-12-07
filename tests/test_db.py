@@ -258,3 +258,21 @@ def test_a_session_state_outside_the_four_is_rejected(db_path):
         with pytest.raises(sqlite3.IntegrityError):
             db.insert(conn, "sessions", kind="claude_code", external_id="bad", created_at=T,
                       state="idle")
+
+
+def test_the_event_lookups_and_makers_find_what_is_already_there(db_path):
+    # source: characterization -- find_session matches Claude Code sessions only; ensure_project and ensure_session return the row that already exists (the loser of a race), never another id
+    db.migrate(db_path)
+    with closing(db.connect(db_path)) as conn:
+        for name in ("A", "B"):
+            db.insert(conn, "projects", name=name, created_at=T)
+        made = db.ensure_project(conn, "git:h/a", "A", None)
+        # Another insert in between, so a stale "last row id" can't pass for the answer.
+        db.insert(conn, "sessions", kind="chat", external_id="same", created_at=T)
+        assert db.find_session(conn, "same") is None
+        assert db.ensure_project(conn, "git:h/a", "Other", None) == made == 3
+        session = db.ensure_session(conn, "same", made, "m", "f", "s", "t", None)
+        db.insert(conn, "projects", name="C", created_at=T)
+        assert db.ensure_session(conn, "same", None, "m2", None, None, None, None) == session
+        assert db.find_session(conn, "same")["id"] == session
+        assert conn.execute("SELECT name FROM projects WHERE id = ?", (made,)).fetchone()[0] == "A"

@@ -856,6 +856,15 @@ def set_session_state(conn, session_id, state, at):
         "AND (state_at IS NULL OR state_at <= ?)", (state, at, session_id, at)))
 
 
+def resume_after_permission(conn, session_id, at):
+    """A tool event after a permission prompt means it was answered: back to
+    working, unless something later already set the state. Only from
+    needs_permission, so a late tool event after a stop changes nothing."""
+    return _claimed(conn.execute(
+        "UPDATE sessions SET state = 'working', state_at = ? WHERE id = ? "
+        "AND state = 'needs_permission' AND state_at <= ?", (at, session_id, at)))
+
+
 def record_prompt(conn, session_id, at, prompt_line):
     """Finn was here at `at`; the first prompt is kept once, never replaced, and
     an empty one (a prompt with no text) doesn't count as the first."""

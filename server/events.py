@@ -15,7 +15,8 @@ from datetime import datetime, timedelta, timezone
 
 from server import auth, db
 
-LASTING = ("session_start", "prompt", "wake", "stop", "notification", "session_end")
+LASTING = ("session_start", "prompt", "wake", "stop", "notification", "session_end",
+           "permission", "interrupt")
 ACTIVITY = ("tool_start", "tool_end", "line")
 EVENTS = LASTING + ACTIVITY
 
@@ -28,7 +29,8 @@ COMMAND_WHITELIST = [
 
 #: The state each lasting event sets (notification is handled apart).
 STATE_OF = {"session_start": "waiting", "prompt": "working", "wake": "working",
-            "stop": "waiting", "session_end": "ended"}
+            "stop": "waiting", "session_end": "ended", "permission": "needs_permission",
+            "interrupt": "waiting"}
 #: These bring a shelved or hidden project back; stop, notification and
 #: session_end don't, so an old session closing can't undo Finn putting it away.
 REVIVES = ("session_start", "prompt", "wake")
@@ -55,8 +57,15 @@ def _string(data, key, limit, required=False):
     return value or None
 
 
+def _stamp(moment):
+    """An event time: UTC to the millisecond, always three digits, so the
+    stored times order as strings. Whole seconds weren't enough: a short turn's
+    prompt and stop share a second, and their async hooks arrive in either order."""
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (moment.microsecond // 1000)
+
+
 def _when(value, now):
-    """The event's time in the API's format. It must carry its zone (a naive
+    """The event's time, as `_stamp` writes it. It must carry its zone (a naive
     time can't be ordered against the others); one more than five minutes
     ahead of the server's clock is clamped to now, so a wrong clock can't pin
     a session's state in the future."""
@@ -68,10 +77,10 @@ def _when(value, now):
         raise Invalid("at") from None
     if moment.tzinfo is None:
         raise Invalid("at")
-    moment = moment.astimezone(timezone.utc).replace(microsecond=0)
+    moment = moment.astimezone(timezone.utc)
     if moment > now + FUTURE_SLACK:
         moment = now
-    return db.iso(moment)
+    return _stamp(moment)
 
 
 def _project(data):
@@ -179,6 +188,12 @@ class Activity:
             entry["background"] = background
             entry["tool"] = None
 
+    def clear_tool(self, session_id):
+        with self._lock:
+            entry = self._by_session.get(session_id)
+            if entry is not None:
+                entry["tool"] = None
+
     def clear_line(self, session_id):
         with self._lock:
             entry = self._by_session.get(session_id)
@@ -252,6 +267,9 @@ def _apply_lasting(conn, principal, event, activity):
         activity.stop(session_id, event["background"])
     elif name in ("prompt", "wake"):
         activity.clear_line(session_id)
+    elif name == "interrupt":
+        # Escape stops the turn with no Stop after it: the tool never finishes.
+        activity.clear_tool(session_id)
     elif name == "session_end":
         activity.remove(session_id)
     return "ok"
@@ -266,6 +284,12 @@ def _apply_activity(conn, principal, event, activity):
                       row["created_by_token_id"]):
         return "forbidden"
     name = event["event"]
+    if name in ("tool_start", "tool_end"):
+        # Approving a permission prompt fires no hook; the approved tool's
+        # PostToolUse (or the next tool's PreToolUse) is the first sign the
+        # session is working again. Lost with the event if the server is
+        # down, which the turn's Stop then corrects.
+        db.resume_after_permission(conn, row["id"], event["at"])
     if name == "tool_start":
         activity.tool_start(row["id"], event["tool"], event["label"], event["command"],
                             event["at"])
