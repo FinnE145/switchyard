@@ -1,6 +1,6 @@
 {
-  "template": "1b7ece2",
+  "template": "6c75f4e",
   "mode": "full",
-  "modules": ["python", "frontend", "dev-server", "protected-data", "fe-pro", "docker-fe-pro", "two-checkouts", "laptop"],
-  "updated": "2026-11-30"
+  "modules": ["python", "frontend", "dev-server", "protected-data", "fe-pro", "docker-fe-pro", "two-checkouts", "laptop", "flow-auth"],
+  "updated": "2026-12-08"
 }

@@ -56,13 +56,14 @@ These are Switchyard's equivalent of "never corrupt the data": it steers session
 
 ## Keep It Simple
 - KISS. The goal is code that is **done, understandable, and works** — not production-grade or clever. AI tends to overdo complexity; don't. Reach for the simplest thing that fully solves the problem.
-- **Security is the one exception to KISS — never do the bare minimum here.** Everything security-related must be done *fully and properly*, not just "right": secure coding practice (never leak tokens/secrets) **and** the implementation of things like login, auth, and session handling. Do those thoroughly. Here that includes every *Hard rule* above.
+- **Security is the one exception to KISS — never do the bare minimum here.** Everything security-related must be done *fully and properly*, not just "right": secure coding practice (never leak tokens/secrets) **and** the implementation of things like login, auth, and session handling. Do those thoroughly. Here that includes every *Hard rule* above and everything in *Auth and public pages*.
 - Beyond security, favor simplicity over robustness — the rest just needs to be done right.
 
 ## Code Hygiene
 - **Comments explain *why*, not *what*** — most of the valuable ones record a failure that actually happened. Never strip them to "clean up"; a refactor should leave comment density where it was or higher.
 - **Module invariants are stated, and kept.** What a module never touches, what it alone writes, what it never commits — written in the Codebase Map. Moving code between modules is exactly what violates one by accident, so check them when you do.
 - **Placeholders for personal identifiers in docs** — contact/sender names, Wi-Fi SSIDs, MAC addresses and the like. The repo, and anyone reading it, doesn't need them to understand anything.
+- **The repo is public.** Never commit secrets, signing certificates or keys, or fe-pro's tailnet IP, in code, docs or test fixtures. The copies already committed (the dev **Run** command, `.claude/launch.json`, specs B, C and O, and some tests' origins) stay; anything new writes `<tailnet IP>` or reads it with `tailscale ip -4`.
 - **TODOs stay rare** (aim for none), with zero `FIXME`/`HACK`/`XXX` and no commented-out code.
 
 ## Commands
@@ -120,15 +121,35 @@ If I'm clearly in one phase but didn't invoke it, infer and load that **one** ph
 - **A count in prose is rendered from the data, or it isn't stated.** A page once claimed "the 36 playlists" while the table held 37 — wrong silently, and nothing could have caught it. Either render the number or write the sentence without one.
 - **Animations are checked in both webviews.** The desktop shell runs WebKit on macOS and WebView2 on Windows, and the phone uses its own browser; an animation that works in one is not assumed to work in the others.
 
+## Auth and public pages
+- **The gate is one middleware over the whole app, never a per-route check**, so a new route is gated by default and an unknown path answers exactly like a known one (401, or a redirect to sign-in for a page) before any 404. A test lists the gate's allowlist and checks every other route against it.
+- **Credentials are stored only in forms that are useless if read:** passwords as Argon2id, every random token, code and link as SHA-256, a second-factor secret encrypted with a key that is never in the database (so a backup can't produce codes). A raw token, code, password or secret never reaches a query, a log or a backup.
+- **Every use-once and try-limit is one UPDATE whose row count says who won**, so two racing requests can't both spend one code.
+- **A request with an `Authorization` header is decided by it alone, never by a cookie.** The origin check exempts bearer requests, so a bad bearer must not fall through to the browser's sign-in.
+- **Cross-site requests:** every request whose method isn't GET, HEAD or OPTIONS carries an `Origin` equal to the configured origin, or `Sec-Fetch-Site: same-origin`, or is refused; bearer requests are exempt. `SameSite=Lax` is the second layer. `Referrer-Policy: same-origin`, never `no-referrer`: browsers then send `Origin: null` on the app's own form posts, and the check refuses them.
+- **The sign-in cookie** is `HttpOnly`, `SameSite=Lax`, `Path=/`, and on HTTPS `Secure` with a `__Host-` name. Anything that refreshes it on every response skips a response that already sets it, or it undoes sign-out.
+- **`next` is followed only if it's a local path:** it starts with `/`, and not `//` or `/\`.
+- **Nothing reveals whether an account exists:** a wrong address and a wrong password get the same message and the same work, and "forgot password" answers the same for every address.
+- **Throttle, never lock out:** consecutive failures back off (doubling, capped, counted in the database so a restart doesn't reset them); no hard lockout of the owner. Every endpoint that sends mail has an hourly cap under the provider's daily limit.
+- **No refusal or failure is silent:** a failed send is shown on the page and logged (status, no content).
+- **One module sends mail**, and it never logs a code, link, key or body. Dev writes mail as files to an outbox, so sessions read codes without me, and never sends real mail; production refuses to start with an outbox set.
+- **One module creates accounts. Recovery's last step is a command I run on the box**, never reachable through the web or by an agent.
+- **A fresh second factor** (in the last 10 minutes) guards changing a credential or making a token. Making things safer (revoking, signing out) never needs one.
+- **Security emails** (password changed, a factor added or removed, a token made, a recovery code used, the reset run) are the one mail sent unasked. The action never waits on them or fails because of them.
+- **Startup refuses bad config:** in production a missing origin, key file or mail key, or an outbox set.
+- **Nothing goes public before its authentication works** on the deployed app. What answers without signing in is a short list (health, the sign-in pages, a privacy page) and a test keeps it that short.
+- **A public service's secrets are made or typed on the box, never seen by the agent:** a script asks for them with `read -s` and writes them to the env file.
+
 ## Claude Code Constraints
 - Before proposing anything that relies on Claude Code's behaviour (hooks and their timeouts, MCP, resuming sessions, what the desktop app and Remote Control expose), check `docs/claude-code_constraints.md` for hard limits. Don't design features Claude Code can't support — flag the limit and ask. Facts under "Documented, not yet measured" are likely, not settled; step A's measured facts are dated and say which versions they hold for.
 
 ## fe-pro
 - **`~/SERVER.md` on `fe-pro` is authoritative for the machine.** Read it before adding, moving, starting or stopping anything on the box, or before designing anything that touches this repo's stack, Caddy, a public tunnel (step G) or `run-reviewed` and `/srv/fe-pro/review/` (step N). Read `/srv/fe-pro/services/switchyard.md` before touching this repo's deployment. `.claude/settings.json` allows reading these without a prompt.
 - **Anything this repo changes on the machine** — a new service, unit, stack, bind, user/group, package — **updates `/srv/fe-pro/` in the same piece of work** (the service's file, and `SERVER.md`'s index or *Accounts* when those change), committed there. Write the current state only; history goes in `git log` or `history.md`. Facts about this repo itself go in the repo, with at most a pointer from the service's file.
-- The clock is **UTC** (the machine is in Ontario; `TZ=America/Toronto date` for local). Dates and deadlines Finn gives are his local time: compare them against the local date, never `date` alone.
+- The clock is **UTC** (the machine is in Ontario; `TZ=America/Toronto date` for local). Dates are Finn's local time, the ones he gives and the ones written into docs and commits: compare against and write the local date (`TZ=America/Toronto date +%F`), never `date` alone, which runs a day ahead every evening.
 - **Which account runs it:** a service never runs as `finne` (1000, root-equivalent), `agent` or root. Switchyard runs as its own account, **`switchyard` (2010)** (Finn, 2026-11-30): it becomes reachable from the internet in step G, and whatever holds its answers can steer sessions. The account exists (made by the first deploy, `deploy/bootstrap.md`) and has its row in SERVER.md's *Accounts*. Agent sessions reach the production container with `sudo stackctl switchyard ps|logs|restart`.
-- **Privileged work is Finn's.** Sessions on fe-pro run as `agent`: containers and desk units go through `sudo stackctl`, and anything else that needs root is a script in `/srv/fe-pro/review/` that Finn runs with `run-reviewed` (output in `/srv/fe-pro/sudo-logs/`). Deploys that pull new code are Finn's too: push, then give him the exact command — the raw command as run in his own shell on the server, no `ssh` wrapper.
+- **Privileged work is Finn's.** Sessions here run as `agent`, whose only `sudo` is `sudo stackctl` (containers and desk units; run it alone for its verbs). Deploys that pull new code are Finn's: push, then give him the exact command, as run in his own shell on the box (no `ssh` wrapper).
+- **Anything else that needs root is a `run-reviewed` script, never a `sudo` line for Finn to paste.** Write it to `/srv/fe-pro/review/switchyard-<what>.sh` (Finn can't read `agent`'s home) and give him `run-reviewed -s /srv/fe-pro/review/switchyard-<what>.sh` in the chat; leave `-s` off only if he asks to read the script first. It runs a private copy with `sudo` and logs the output to `/srv/fe-pro/sudo-logs/switchyard-<what>-<UTC time>.log`. **He won't read the script and may not read the output past the end, so its correctness is yours:** `set -euo pipefail`, refuse unless root, check everything it assumes before changing anything, idempotent where it can be, anything it clones pinned to the commit you tested, and everything testable as `agent` tested first (`bash -n`, the checks, the read-only commands). A file it changes is backed up as SERVER.md's *Backups of changed files* says. Comments in the script don't count as telling him: say in chat what it changes, what's risky and what he must do. Afterwards read the whole log and restate in chat anything that matters, especially warnings in the middle.
 - **Never stop or restart another service** to free a port, memory or anything else — ask. (Minecraft in particular needs its long stop timeout or the world corrupts.)
 - **On the laptop checkout** this section and *Commands* don't apply; see `desktop/CLAUDE.md`.
 

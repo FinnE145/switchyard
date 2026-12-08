@@ -1,4 +1,0 @@
-# Plan, this repo's additions
-
-- **The model-check stop ends the turn with `mcp__ccd_turn__wrap_up`, not a typed "reply switched".** When the session isn't on Opus, call `wrap_up` with `blocked: true`, an `ask` that names the model found and says Plan wants Opus, and two reply buttons: **"Switched to Opus"** (first) and **"Stay on Sonnet"** (carry on with the current model; don't ask again this session). Finn's click is sent to the chat as his message. Not `AskUserQuestion`: it is for mid-turn multiple-choice questions and puts nothing in the chat. Put the context in the `ask` and `recap`, since text beside the tool never reaches him (CLAUDE.md *When Asking Questions*).
-- **Open with a reminder of the step**: before the first questions, write out what the step is, from its roadmap entry and the relevant facts elsewhere (verified facts, earlier steps' notes), so Finn starts from the same picture (Finn, 2026-12-06).
