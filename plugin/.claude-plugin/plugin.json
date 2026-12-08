@@ -1,6 +1,6 @@
 {
   "name": "switchyard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Registers Claude Code sessions with a Switchyard server and keeps their state current.",
   "userConfig": {
     "server_url": {
