@@ -73,6 +73,11 @@ def no_git_config(monkeypatch, tmp_path):
 
 NOW = event.datetime(2026, 12, 6, 22, 0, 0, tzinfo=event.timezone.utc)
 
+# Written out rather than read from the script, so a changed line fails here.
+TELL = " Tell the user this in one line at the start of your first reply, and use in-chat mode."
+NOT_SET_UP = "Switchyard is on but failed to start: this machine has no server URL or token set."
+REFUSED = "Switchyard is on but failed to sign in: the server refused this machine's token."
+
 
 def build(hook, data, env, cwd="/work/repo"):
     return event.build_event(hook, {"session_id": "abc-1", "cwd": cwd, **data}, env, "G14", NOW)
@@ -429,8 +434,9 @@ def test_an_opted_out_repo_sends_and_queues_nothing_and_says_so_at_start(
             assert out == {"systemMessage": "Switchyard is off for this repo.",
                            "hookSpecificOutput": {
                                "hookEventName": "SessionStart",
-                               "additionalContext":
-                                   "Switchyard is off for this repo: use in-chat mode."}}
+                               "additionalContext": "Switchyard is off for this repo."
+                                   " Tell the user this in one line at the start of your"
+                                   " first reply, and use in-chat mode."}}
         else:
             assert out is None
     assert post.sent == [] and not queue.exists()
@@ -456,31 +462,28 @@ def test_a_machine_that_is_not_set_up_sends_nothing_and_says_so_at_start(
     for hook, data in ALL_HOOKS:
         out = _run(hook, data, env)
         if hook == "SessionStart":
-            assert out["systemMessage"] == "Switchyard is not set up on this machine."
-            assert out["hookSpecificOutput"]["additionalContext"] == (
-                "Switchyard is not available on this machine: use in-chat mode.")
+            assert out["systemMessage"] == NOT_SET_UP
+            assert out["hookSpecificOutput"]["additionalContext"] == NOT_SET_UP + TELL
         else:
             assert out is None
     assert post.sent == [] and not queue.exists()
 
 
-@pytest.mark.parametrize("answer, shown, context", [
-    (event.UNREACHABLE, "Switchyard is unreachable; events are queued.",
-     "Switchyard is unreachable: use in-chat mode."),
-    (401, "Switchyard refused this machine's token.",
-     "Switchyard is not available: use in-chat mode."),
-    (403, "This machine's Switchyard token can't write sessions.",
-     "Switchyard is not available: use in-chat mode."),
-    (500, "Switchyard server error (500).", "Switchyard is not available: use in-chat mode."),
-    (503, "Switchyard server error (503).", "Switchyard is not available: use in-chat mode."),
-    (422, "Switchyard server error (422).", "Switchyard is not available: use in-chat mode."),
+@pytest.mark.parametrize("answer, shown", [
+    (event.UNREACHABLE, "Switchyard is on but failed to reach the server; events are queued."),
+    (401, REFUSED),
+    (403, "Switchyard is on but failed to register this session:"
+          " this machine's token can't write sessions."),
+    (500, "Switchyard is on but failed to register this session: server error (500)."),
+    (503, "Switchyard is on but failed to register this session: server error (503)."),
+    (422, "Switchyard is on but failed to register this session: server error (422)."),
 ])
-def test_each_failure_at_start_prints_its_own_lines(env, post, answer, shown, context):
-    # source: docs/specs/plugin-skeleton-C.md "Start-up lines" -- each failure row of the table gives its own text
+def test_each_failure_at_start_prints_its_own_lines(env, post, answer, shown):
+    # source: docs/specs/plugin-skeleton-C.md "Start-up lines" -- each failure row gives its own note, and the session is told to pass it on, since the desktop app never shows systemMessage
     post.answers = [answer]
     out = _run("SessionStart", {}, env)
     assert out == {"systemMessage": shown, "hookSpecificOutput": {
-        "hookEventName": "SessionStart", "additionalContext": context}}
+        "hookEventName": "SessionStart", "additionalContext": shown + TELL}}
 
 
 def test_a_start_that_works_prints_nothing(env, post):
@@ -526,7 +529,7 @@ def test_the_script_run_as_a_program_always_exits_zero_and_prints_only_json(tmp_
     assert off.returncode == 0 and off.stderr == ""
     assert json.loads(off.stdout)["systemMessage"] == "Switchyard is off for this repo."
     unset = go(json.dumps({"session_id": "s", "cwd": "/"}), base)
-    assert json.loads(unset.stdout)["systemMessage"] == "Switchyard is not set up on this machine."
+    assert json.loads(unset.stdout)["systemMessage"] == NOT_SET_UP
     for garbage in ("", "not json", "[1]", "null"):
         done = go(garbage, base)
         assert done.returncode == 0 and done.stderr == ""
@@ -722,8 +725,7 @@ def test_a_queue_that_cannot_be_written_still_sends_and_still_reports(env, post,
     assert _run("SessionStart", {}, env) is None
     assert [e["event"] for e in post.sent] == ["session_start"]
     post.answers = [401]
-    assert _run("SessionStart", {}, env)["systemMessage"] == (
-        "Switchyard refused this machine's token.")
+    assert _run("SessionStart", {}, env)["systemMessage"] == REFUSED
 
 
 def test_the_network_gets_a_time_limit_from_outside_the_call(monkeypatch):

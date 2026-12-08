@@ -63,17 +63,17 @@ TRANSCRIPT_TAIL = 256 * 1024
 UNREACHABLE = "unreachable"
 
 START_LINES = {
-    "off": ("Switchyard is off for this repo.",
-            "Switchyard is off for this repo: use in-chat mode."),
-    "not_set_up": ("Switchyard is not set up on this machine.",
-                   "Switchyard is not available on this machine: use in-chat mode."),
-    UNREACHABLE: ("Switchyard is unreachable; events are queued.",
-                  "Switchyard is unreachable: use in-chat mode."),
-    401: ("Switchyard refused this machine's token.",
-          "Switchyard is not available: use in-chat mode."),
-    403: ("This machine's Switchyard token can't write sessions.",
-          "Switchyard is not available: use in-chat mode."),
+    "off": "Switchyard is off for this repo.",
+    "not_set_up": "Switchyard is on but failed to start: this machine has no server URL or token set.",
+    UNREACHABLE: "Switchyard is on but failed to reach the server; events are queued.",
+    401: "Switchyard is on but failed to sign in: the server refused this machine's token.",
+    403: "Switchyard is on but failed to register this session: this machine's token can't write sessions.",
 }
+
+# The desktop app never shows `systemMessage` (measured 2026-12-08), so there
+# the session saying it is the only way Finn hears of it.
+TELL_FINN = (" Tell the user this in one line at the start of your first reply,"
+             " and use in-chat mode.")
 
 
 def utcnow():
@@ -485,11 +485,11 @@ def start_output(problem):
     """SessionStart's JSON for a problem, or None when all is well."""
     if problem is None:
         return None
-    shown, context = START_LINES.get(
-        problem, ("Switchyard server error (%s)." % problem,
-                  "Switchyard is not available: use in-chat mode."))
-    return {"systemMessage": shown,
-            "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
+    note = START_LINES.get(
+        problem, "Switchyard is on but failed to register this session: server error (%s)." % problem)
+    return {"systemMessage": note,
+            "hookSpecificOutput": {"hookEventName": "SessionStart",
+                                   "additionalContext": note + TELL_FINN}}
 
 
 def run(hook, data, env):

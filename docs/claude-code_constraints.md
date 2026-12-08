@@ -85,6 +85,17 @@ Measured on fe-pro as `agent` with the Switchyard plugin installed from the chec
 - **A headless `claude -p` session gets no generated title** (no `ai-title` in its transcript); an interactive CLI session got one after its first turn.
 - **`systemMessage` from SessionStart shows in the CLI** as `SessionStart:startup says: <text>` (2.1.337 too).
 
+## Measured (step C's verify live round, 2026-12-08)
+
+The plugin installed from each machine's checkout of the branch, against the dev server, in desktop-app sessions: the G14's app (Windows) running sessions on the G14 and on fe-pro over SSH (as `agent`), and the Mac's app. `uv` 0.13.10 everywhere.
+
+- **The hook's own run time on the laptops** (`uv run --script event.py PreToolUse` with `SWITCHYARD=off`, so nothing is sent; first run, then second): the Mac 168 ms then 82 ms (`time`), the G14 191 ms then 172 ms (PowerShell `Measure-Command`). fe-pro's is above.
+- **The hook command works on Windows** under the desktop app: the G14's sessions registered, with the `C:\…` folder, and sent their state and live text.
+- **A session the app runs over SSH uses the app's own Claude Code, not the machine's CLI**: the app installs it on the remote as `~/.claude/remote/ccd-cli/<version>` (fe-pro's `agent` had 2.1.330, 2.1.334 and 2.1.335), and `claude update` doesn't touch it. The G14's app said it was up to date while its fe-pro sessions ran 2.1.335 and `agent`'s CLI was 2.1.337. So those sessions ignore `Interrupt` until the app ships 2.1.337 or later, and their transcripts recorded no warning about it.
+- **PermissionRequest and Interrupt in the desktop app** (the Mac): the prompt read as `needs_permission` 15 ms after the tool started; approving gave `working` then `waiting`; Escape gave `waiting` with the tool cleared. The Mac app's version wasn't read; it fired `Interrupt`, so it is 2.1.337 or later.
+- **The desktop app doesn't show SessionStart's `systemMessage`** (the G14's app, a session on fe-pro, 2.1.335): nothing appears in the conversation. The transcript records it (`hook_system_message`), and `additionalContext` still reaches the model: told there to say the note at the start of its first reply, the session did.
+- **The desktop app on the G14 starts and ends a session in a folder without a prompt** (SessionStart and SessionEnd in the same millisecond, in a folder the app had open), seen once.
+
 ## Documented, not yet measured (read in Anthropic's docs, 2026-11-26 to 2026-12-01)
 
 Gathered by the planning chat (`docs/Planning/origin-handoff.md` §11) and the spike. Move each to *Measured*, with its date, once checked.

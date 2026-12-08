@@ -24,7 +24,7 @@ Each of these was a choice the spec left open or got wrong; the text below is al
 - **The project in an event is an object** `{"identity", "name"}`, or null.
 - **Status handling in the queue** (the spec covered connection failure, 401/403, 5xx and "other 4xx"): a **3xx is kept and the flush stops**, like a connection failure, since it means the server URL is wrong and the events should survive fixing it. A **401 or 403 deletes that event and stops the flush**; **any other 4xx deletes it and carries on** with the rest.
 - **A redirect is never followed**: the token goes to the configured server only.
-- **Start-up lines for the statuses the table doesn't name** (any other 4xx or a 3xx) use the 5xx wording, `Switchyard server error (<status>).`: no failure is silent.
+- **Start-up lines for the statuses the table doesn't name** (any other 4xx or a 3xx) use the 5xx wording, `… server error (<status>).`: no failure is silent.
 - **The network limit is enforced from outside the request** (the run does its sending in a thread and gives up when the budget ends), because a DNS lookup ignores socket timeouts. SessionEnd's budget is 1 s (the 1.5 s hook limit leaves no room for more); SessionStart's is 3 s, the rest 5 s. The 2 s connect timeout and 5 s read timeout are as specified.
 - **A queue claim left behind by a killed sender returns after 60 s**, so being killed mid-send loses nothing. A queued event's age is the time it was queued (in its file name), not the file's modified time, which moves with each claim. A file in the queue folder that isn't ours ages out at once.
 - **A machine that is not set up queues nothing.** There is no server to send to, and the queue would only fill.
@@ -33,6 +33,7 @@ Each of these was a choice the spec left open or got wrong; the text below is al
 - **B's session read test changed**: a session now carries the new keys (all null for one that sent no event).
 - **Event times carry milliseconds** (Finn, Verify, 2026-12-07): `at`, and so `state_at`, `last_event_at`, `present_at` and the activity times, are UTC to the millisecond, always three digits (`2026-12-02T12:00:00.123Z`), so they order as strings. Whole seconds let a short turn's prompt and stop share a second, and their async hooks arrive in either order; a tie goes to the later arrival. The times the server stamps itself (`created_at` and the rest) stay whole seconds.
 - **Two more hooks, `PermissionRequest` and `Interrupt`** (Finn, Verify, 2026-12-07; measured in `docs/claude-code_constraints.md`). Escape fires no Stop, so an interrupted session kept `needs_permission` or `working` and its tool until its next event; `Interrupt` (new in Claude Code 2.1.337) now sets `waiting` and clears the tool. `PermissionRequest` fires when the prompt appears, about 6 s before the `permission_prompt` Notification, and doesn't fire when auto mode decides. Approving a prompt fires no hook either, so **a `tool_start` or `tool_end` on a session in `needs_permission` sets it back to `working`**.
+- **The session passes the start-up note on** (Finn, Verify, 2026-12-08; measured in `docs/claude-code_constraints.md`): the desktop app never shows SessionStart's `systemMessage`, so a failure was silent there. `additionalContext` now carries the same note and tells the session to say it in one line at the start of its first reply, for an opted-out repo too. The failure notes read `Switchyard is on but failed to …`.
 
 ## Not in C
 - Tasks, actions, the MCP server, `await_response`, the Stop-hook pause rule and the rewake waiter: **D** (the waiter) and **J** (answer delivery).
@@ -138,16 +139,16 @@ On `session_start`, `prompt`, `wake` and `stop` the script reads the last 256 KB
 - **The script never prints the token**, and never writes it to the queue, a log or an error message.
 
 ### Start-up lines (SessionStart's output)
-SessionStart prints `systemMessage` (shown to Finn) and `additionalContext` (for the session), only when something is wrong. When everything works it prints nothing. Wording, terse:
+SessionStart prints `systemMessage` (shown to Finn in the CLI) and `additionalContext` (for the session), only when something is wrong. When everything works it prints nothing. Both carry the same note; `additionalContext` adds ` Tell the user this in one line at the start of your first reply, and use in-chat mode.`, because the desktop app never shows `systemMessage`, so there the session saying it is the only way Finn hears of it. The notes, terse:
 
-| case | to Finn (`systemMessage`) | to the session (`additionalContext`) |
-|---|---|---|
-| opted out | `Switchyard is off for this repo.` | `Switchyard is off for this repo: use in-chat mode.` |
-| no `server_url` or no `token` | `Switchyard is not set up on this machine.` | `Switchyard is not available on this machine: use in-chat mode.` |
-| unreachable (connection failure, timeout) | `Switchyard is unreachable; events are queued.` | `Switchyard is unreachable: use in-chat mode.` |
-| 401 | `Switchyard refused this machine's token.` | `Switchyard is not available: use in-chat mode.` |
-| 403 | `This machine's Switchyard token can't write sessions.` | same |
-| 5xx | `Switchyard server error (<status>).` | same |
+| case | note |
+|---|---|
+| opted out | `Switchyard is off for this repo.` |
+| no `server_url` or no `token` | `Switchyard is on but failed to start: this machine has no server URL or token set.` |
+| unreachable (connection failure, timeout) | `Switchyard is on but failed to reach the server; events are queued.` |
+| 401 | `Switchyard is on but failed to sign in: the server refused this machine's token.` |
+| 403 | `Switchyard is on but failed to register this session: this machine's token can't write sessions.` |
+| 5xx | `Switchyard is on but failed to register this session: server error (<status>).` |
 
 If `uv` is missing, the hook command fails, and Claude Code shows its own hook error at start, which is visible too.
 
