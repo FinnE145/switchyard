@@ -95,6 +95,7 @@ The plugin installed from each machine's checkout of the branch, against the dev
 - **PermissionRequest and Interrupt in the desktop app** (the Mac): the prompt read as `needs_permission` 15 ms after the tool started; approving gave `working` then `waiting`; Escape gave `waiting` with the tool cleared. The Mac app's version wasn't read; it fired `Interrupt`, so it is 2.1.337 or later.
 - **The desktop app doesn't show SessionStart's `systemMessage`** (the G14's app, a session on fe-pro, 2.1.335): nothing appears in the conversation. The transcript records it (`hook_system_message`), and `additionalContext` still reaches the model: told there to say the note at the start of its first reply, the session did.
 - **The desktop app on the G14 starts and ends a session in a folder without a prompt** (SessionStart and SessionEnd in the same millisecond, in a folder the app had open), seen once.
+- **Archiving a session in the app that runs it ends the session** (SessionEnd fires, so it reads `ended`): on the Mac for its own sessions, and in the G14's app for a session it runs on fe-pro over SSH. Archiving one **over Remote Control from another device doesn't**: the session stayed in the Mac's list, kept running and sent nothing until it was archived on the Mac too. **Deleting a session in the G14's app sent nothing** (one try; it stays `waiting`).
 
 ## Documented, not yet measured (read in Anthropic's docs, 2026-11-26 to 2026-12-01)
 
