@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -51,6 +52,12 @@ COMMAND_WHITELIST = [
 BUDGET = {"session_start": 3.0, "session_end": 1.0}
 DEFAULT_BUDGET = 5.0
 CONNECT_TIMEOUT = 2.0
+# macOS's own root certificates. python.org's Python on a Mac trusts nothing
+# until its "Install Certificates" step is run, so every HTTPS send there read
+# as unreachable (the Mac, 2026-12-08); `uv` picks that Python when it is
+# installed. The file is root-owned, and loading it only adds roots: the
+# certificate and the hostname are still checked.
+MAC_ROOTS = "/etc/ssl/cert.pem"
 READ_TIMEOUT = 5.0
 
 QUEUE_MAX_AGE = 7 * 24 * 3600
@@ -328,9 +335,13 @@ def post(url, token, event):
     timeout. A redirect is never followed: the token must go to the configured
     host and nowhere else."""
     parts = urlsplit(url)
-    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    conn = cls(parts.hostname, parts.port, timeout=CONNECT_TIMEOUT)
+    conn = None
     try:
+        if parts.scheme == "https":
+            conn = http.client.HTTPSConnection(parts.hostname, parts.port,
+                                               timeout=CONNECT_TIMEOUT, context=tls_context())
+        else:
+            conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=CONNECT_TIMEOUT)
         conn.connect()
         conn.sock.settimeout(READ_TIMEOUT)
         conn.request("POST", parts.path.rstrip("/") + "/api/events",
@@ -343,7 +354,16 @@ def post(url, token, event):
     except (OSError, http.client.HTTPException):
         return UNREACHABLE
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
+
+
+def tls_context():
+    """The default checks, plus macOS's roots on a Mac."""
+    context = ssl.create_default_context()
+    if sys.platform == "darwin" and os.path.exists(MAC_ROOTS):
+        context.load_verify_locations(MAC_ROOTS)
+    return context
 
 
 def sent(status):

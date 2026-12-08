@@ -757,8 +757,9 @@ def test_the_budgets_follow_the_spec(env, post, monkeypatch):
 class FakeConnection:
     made = []
 
-    def __init__(self, host, port=None, timeout=None):
+    def __init__(self, host, port=None, timeout=None, context=None):
         self.host, self.port, self.timeout, self.requests = host, port, timeout, []
+        self.context = context
         self.sock = type("Sock", (), {"settimeout": lambda s, t: setattr(self, "read", t)})()
         self.status = 204
         FakeConnection.made.append(self)
@@ -795,6 +796,7 @@ def test_the_request_is_a_bearer_post_to_api_events_with_the_timeouts(connection
     ((method, path, body, headers),) = conn.requests
     assert (method, path, body) == ("POST", "/prefix/api/events", {"event": "stop"})
     assert headers == {"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"}
+    assert conn.context.verify_mode == event.ssl.CERT_REQUIRED and conn.context.check_hostname
     assert event.post("http://100.64.132.111:45651", TOKEN, {})
     assert type(connections[1]).__name__ == "FakeConnection"
     assert connections[1].requests[0][1] == "/api/events"
@@ -813,6 +815,96 @@ def test_a_redirect_is_returned_not_followed_and_a_dead_host_is_unreachable(conn
         FakeConnection.getresponse = original
     assert event.post("https://down.test", TOKEN, {}) == event.UNREACHABLE
 
+
+
+@pytest.fixture(scope="module")
+def tls_files(tmp_path_factory):
+    """Throwaway certificates made per run, so no key is kept in the repo: one
+    for 127.0.0.1, and one for 127.0.0.2 to serve from the wrong address."""
+    folder = tmp_path_factory.mktemp("tls")
+    made = {}
+    for name, ip in (("right", "127.0.0.1"), ("wrong", "127.0.0.2")):
+        cert, key = folder / (name + ".pem"), folder / (name + ".key")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+                        "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+                        "-subj", "/CN=switchyard-test", "-addext", "subjectAltName=IP:" + ip,
+                        "-keyout", str(key), "-out", str(cert)],
+                       check=True, capture_output=True)
+        made[name] = (cert, key)
+    return made
+
+
+@pytest.fixture
+def serve(monkeypatch):
+    """An HTTPS server on 127.0.0.1 answering 204, with the given certificate;
+    the suite's network guard is opened for 127.0.0.1 and nothing else."""
+    import _socket
+    import http.server
+    import socket
+    import ssl
+
+    def loopback_only(self, address, *args):
+        if address[0] != "127.0.0.1":
+            raise RuntimeError("the suite must not open a network connection")
+        return _socket.socket.connect(self, address)
+    monkeypatch.setattr(socket.socket, "connect", loopback_only)
+
+    class Answer(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    servers = []
+
+    def start(cert, key):
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+        return "https://127.0.0.1:%d" % server.server_address[1]
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_mac_trusts_its_own_roots_and_still_checks_the_certificate(
+        serve, tls_files, tmp_path, monkeypatch):
+    # source: docs/specs/plugin-skeleton-C.md "Sending, the queue and failures" -- on macOS the system's roots are loaded too: python.org's Python there trusts nothing by default
+    cert, key = tls_files["right"]
+    url = serve(cert, key)
+    monkeypatch.setattr(event, "MAC_ROOTS", str(cert))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert event.post(url, TOKEN, {"event": "stop"}) == 204
+    # Only a Mac reads that file.
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert event.post(url, TOKEN, {}) == event.UNREACHABLE
+    # A Mac without the file keeps Python's own store (here SSL_CERT_FILE)...
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(event, "MAC_ROOTS", str(tmp_path / "missing.pem"))
+    assert event.post(url, TOKEN, {}) == event.UNREACHABLE
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+    assert event.post(url, TOKEN, {}) == 204
+    monkeypatch.delenv("SSL_CERT_FILE")
+    # ...and a broken one reads as unreachable and says so.
+    (tmp_path / "broken.pem").write_text("not a certificate")
+    monkeypatch.setattr(event, "MAC_ROOTS", str(tmp_path / "broken.pem"))
+    assert event.post(url, TOKEN, {}) == event.UNREACHABLE
+
+
+def test_a_trusted_certificate_for_another_name_is_still_refused(serve, tls_files, monkeypatch):
+    # source: docs/specs/plugin-skeleton-C.md "Sending, the queue and failures" -- loading the Mac's roots only adds trust; the hostname is still checked
+    cert, key = tls_files["wrong"]
+    url = serve(cert, key)
+    monkeypatch.setattr(event, "MAC_ROOTS", str(cert))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert event.post(url, TOKEN, {}) == event.UNREACHABLE
 
 # -- the plugin's files ----------------------------------------------------------
 
