@@ -56,7 +56,7 @@ Step A took 55 minutes of wall time, 2026-12-01 03:21–04:16 UTC, about 15 of t
 A → B → O → C → D → E → F → G → H → I → J → K → L → M → N
 ```
 
-**A, B and O have landed** (the Claude Code spike; the server skeleton; login and machine tokens, deployed 2026-12-02: production has its one account, and tokens are ready for C's plugin). <!-- Verify keeps this line current: "A, B and C have landed — …" -->
+**A, B, O and C have landed** (the Claude Code spike; the server skeleton; login and machine tokens, deployed 2026-12-02; the plugin and session hooks, merged 2026-12-08: sessions on the G14, the Mac and fe-pro register themselves and keep their state current). <!-- Verify keeps this line current: "A, B and C have landed — …" -->
 
 The list order is the build order. The reasons behind the less obvious placements:
 - **O (login) comes right after B:** production refuses everything but `/health` until it lands, and C's plugin needs O's machine tokens.
@@ -114,9 +114,10 @@ To ask in O's plan (all answered in the spec, 2026-12-02):
 - **Whether machine tokens expire**, or live until revoked (with last-used shown).
 - Libraries and their versions (password hashing, TOTP, WebAuthn), and how the sign-in pages look before step H's UI exists.
 
-## C — Plugin skeleton and session hooks
+## C — Plugin skeleton and session hooks ✅ DONE
 
-**Specced → `docs/specs/plugin-skeleton-C.md`** (2026-12-06). That spec is authoritative; it records where planning departed from what's below (every hook is a command hook, not an HTTP hook).
+**Specced → `docs/specs/plugin-skeleton-C.md`** (2026-12-06). That spec is authoritative; it records where planning and verify departed from what's below (every hook is a command hook, not an HTTP hook; two more hooks, `PermissionRequest` and `Interrupt`; event times to the millisecond; the session passes the start-up note on, since the desktop app never shows it).
+**Time:** estimated 1–1.5 h implement (5 min of Finn's) and 2 h verify with the deploy and three installs (40–50 min of Finn's); took plan 31 min (21:45–22:16 UTC, 2026-12-06), implement 58 min (22:16–23:14), verify about 2 h on the first evening (23:14–01:11: mutation, the fixes, the CLI measurements) plus 40 min for the live round on 2026-12-08 (15:49–16:30, merged at its end). Finn's hands-on time in verify: a few batches of answers, then about 40 min for the round (installing `uv`, the Claude Code CLI on the Mac and the plugin on the G14 and the Mac, and the desktop-app checks). The production deploy and the three machine tokens came after the merge and aren't counted.
 
 The plugin package; session registration (machine, folder, surface; mapping sessions to projects); status from Stop/Notification/SessionEnd; presence from UserPromptSubmit; **async per-tool activity events** (the bubbles' data). Design: `docs/design.md` §4 (clients, where the bubble data comes from).
 
